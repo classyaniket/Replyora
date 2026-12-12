@@ -6,6 +6,7 @@ export type EnqueueInput = {
   kind: MessageKind;
   runAt?: string; // ISO; default now
   automationId?: string | null;
+  flowRunId?: string;
   contactId?: string | null;
   contactLabel?: string | null;
   payload: Record<string, unknown>;
@@ -41,6 +42,7 @@ export async function enqueueSend(input: EnqueueInput): Promise<EnqueueResult> {
     kind: input.kind,
     run_at: input.runAt ?? new Date().toISOString(),
     automation_id: input.automationId ?? null,
+    ...(input.flowRunId ? { flow_run_id: input.flowRunId } : {}),
     contact_id: input.contactId ?? null,
     contact_label: input.contactLabel ?? null,
     payload: input.payload,

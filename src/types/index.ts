@@ -8,6 +8,7 @@ export type KeywordMatchType = "contains" | "exact";
 
 export type SendStatus =
   | "queued"
+  | "retry"
   | "processing"
   | "sent"
   | "failed"
@@ -27,7 +28,8 @@ export type MessageKind =
   | "opening_dm"
   | "postback_response"
   | "main_dm"
-  | "follow_up_dm";
+  | "follow_up_dm"
+  | "flow_action";
 
 export interface Automation {
   id: string;

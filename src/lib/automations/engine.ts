@@ -4,6 +4,9 @@ import { deliveryUrl } from "@/lib/analytics/links";
 import { logEvent } from "@/lib/analytics/log";
 import { enqueueSend } from "@/lib/queue/queue";
 import { matchAutomation, pickVariant, validateDriveOrHttpsUrl } from "@/lib/automations/matcher";
+import { startPublishedFlow, resumeButton } from "@/lib/flows/runtime";
+import { windowEnd } from "@/lib/flows/window";
+import { sendAction } from "@/lib/flows/actions";
 import { graphRequest } from "@/lib/meta/graph";
 import type { Automation } from "@/types";
 
@@ -14,6 +17,7 @@ type NormalizedCommentEvent = {
   mediaId?: string | null;
   mediaProductType?: string | null;
   isReply?: boolean;
+  live?: boolean;
   text: string;
   commenterId?: string | null;
   commenterUsername?: string | null;
@@ -114,7 +118,7 @@ export function normalizeWebhookPayload(payload: unknown): NormalizedEvent[] {
             text,
             commenterId: asStr(from.id),
             commenterUsername: asStr(from.username),
-            timestamp: asStr(entry.time) ?? asStr(value.timestamp),
+            timestamp: asStr(value.timestamp) ?? asStr(entry.time),
             raw: c,
           });
           continue;
@@ -129,6 +133,7 @@ export function normalizeWebhookPayload(payload: unknown): NormalizedEvent[] {
             type: "comment",
             igUserId,
             commentId,
+            live: field === "live_comments",
             mediaId: asStr(value.media_id),
             text: asStr(value.text) ?? asStr(value.message) ?? "",
             commenterId: asStr(asObj(value.from).id) ?? asStr(value.from),
@@ -183,10 +188,13 @@ async function markProcessedEvent(params: {
   return true;
 }
 
-async function getActiveAutomationsForAccount(_igUserId: string): Promise<Automation[]> {
+async function getActiveAutomationsForAccount(igUserId: string): Promise<Automation[]> {
   if (!isSupabaseConfigured()) return [];
   const db = getSupabaseAdmin();
   if (!db) return [];
+  const { data: connected } = await db.from("connected_accounts").select("id")
+    .eq("ig_user_id", igUserId).eq("status", "connected").maybeSingle();
+  if (!connected) return [];
   const { data, error } = await db
     .from("automations")
     .select("*")
@@ -240,7 +248,7 @@ async function getConnectedAccountToken(igUserId: string): Promise<{ accessToken
     .select("id, ig_user_id, status")
     .eq("ig_user_id", igUserId)
     .maybeSingle();
-  if (!account?.id) return null;
+  if (!account?.id || account.status !== "connected") return null;
 
   const { data: tokenRow } = await db
     .from("instagram_tokens")
@@ -383,6 +391,16 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
       meta: { commentId: event.commentId, mediaId: event.mediaId, matchedKeyword: match.matchedKeyword ?? null },
     });
 
+    // A published graph owns this match, never both graph and classic send paths.
+    if (await startPublishedFlow(automation, event, match.matchedKeyword ?? null, key)) break;
+
+    const expiresAt = windowEnd(event.timestamp, "comment");
+    if (!expiresAt || event.live) {
+      await logEvent({ source: "system", status: "skipped", eventType: "automation.window_blocked", automationId: automation.id,
+        summary: "No verifiable private reply window for this comment." });
+      break;
+    }
+
     // Enqueue the private reply (opening DM / first private reply).
     // Meta rule: one private reply per comment. We enforce via idempotency key.
     const privateReplyKey = `send:private_reply:${event.igUserId}:${event.commentId}:${automation.id}`;
@@ -418,6 +436,7 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
       commenterUsername: event.commenterUsername ?? null,
       automationId: automation.id,
       automationName: automation.name,
+      expiresAt,
       messageKind: useOpening ? "opening_dm" : "private_reply",
       text: useOpening ? openingText : mainText,
       button: useOpening
@@ -496,6 +515,7 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
             igUserId: event.igUserId,
             commentId: event.commentId,
             automationId: automation.id,
+            expiresAt,
             messageKind: "public_comment_reply",
             text: publicText,
           },
@@ -545,6 +565,14 @@ async function handleMessageEvent(event: NormalizedMessageEvent): Promise<"handl
 
   // Postback / quick reply -> continue the flow (send main DM).
   if (event.quickReplyPayload) {
+    if (event.quickReplyPayload.startsWith("replyora:flow:")) {
+      if (!await resumeButton(event, key)) {
+        await logEvent({ source: "system", eventType: "flow.button_ignored", status: "skipped",
+          summary: "No matching, eligible flow button wait." });
+        return "skipped";
+      }
+      return "handled";
+    }
     // Attribute a tap only to a button we actually sent to this account/commenter.
     const match = /^replyora:auto:([a-f0-9-]{36}):comment:([0-9]+)$/i.exec(event.quickReplyPayload);
     const db = getSupabaseAdmin();
@@ -562,9 +590,10 @@ async function handleMessageEvent(event: NormalizedMessageEvent): Promise<"handl
       source: "instagram_webhook", eventType: "dm.postback_received", status: "ok",
       summary: "Button tap / quick reply received.", automationId, idempotencyKey: key,
     });
-    if (automationId && match) {
+    const expiresAt = windowEnd(event.timestamp, "interaction");
+    if (automationId && match && expiresAt) {
       await enqueueMainDmAfterPostback({
-        igUserId: event.igUserId, senderId: event.senderId, automationId, commentId: match[2], postbackKey: key,
+        igUserId: event.igUserId, senderId: event.senderId, automationId, commentId: match[2], postbackKey: key, expiresAt,
       });
     }
     return "handled";
@@ -593,6 +622,7 @@ async function enqueueMainDmAfterPostback(params: {
   automationId: string;
   commentId: string;
   postbackKey: string;
+  expiresAt: string;
 }): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const db = getSupabaseAdmin();
@@ -690,6 +720,7 @@ async function enqueueMainDmAfterPostback(params: {
       recipientId: params.senderId,
       automationId: params.automationId,
       commentId: params.commentId,
+      expiresAt: params.expiresAt,
       messageKind: "main_dm",
       text: mainText,
       linkUrl: ((data as Record<string, unknown>).main_dm_link_url as string | null) ?? null,
@@ -729,6 +760,11 @@ export async function sendQueuePayload(queueRow: {
   if (env.server.forceTestMode) {
     return { ok: false, error: "Test mode is forced (REPLYORA_FORCE_TEST_MODE=true). No real message was sent.", category: "test_mode", retryable: false };
   }
+
+  if (payload.expiresAt && !(Date.parse(String(payload.expiresAt)) > Date.now())) {
+    return { ok: false, error: "The permitted messaging window expired.", category: "window_expired", retryable: false };
+  }
+  if (kind === "flow_action") return sendAction(queueRow.id, payload);
 
   if (!isMetaConfiguredForSending()) {
     return { ok: false, error: "Meta is not configured for sending (missing app credentials/token).", category: "config", retryable: false };
@@ -798,6 +834,11 @@ export async function sendQueuePayload(queueRow: {
       const text = String(payload.text ?? "").trim();
       if (!text) return { ok: false, error: "Message text is empty.", category: "bad_request", retryable: false };
 
+      const button = asObj(payload.button);
+      const message: Record<string, unknown> = { text };
+      if (button.type === "quick_reply" && button.payload && button.label) {
+        message.quick_replies = [{ content_type: "text", title: String(button.label).slice(0, 20), payload: button.payload }];
+      }
       // Send DM within the allowed messaging window (requires prior user interaction).
       const response = await graphRequest<unknown>({
         method: "POST",
@@ -805,7 +846,7 @@ export async function sendQueuePayload(queueRow: {
         accessToken: token.accessToken,
         body: {
           recipient: { id: recipientId },
-          message: { text },
+          message,
           // messaging_type can be required depending on API surface; keep default.
         },
       });
