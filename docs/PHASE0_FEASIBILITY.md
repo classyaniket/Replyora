@@ -52,7 +52,7 @@ Legend: **Supported** = feasible with official APIs (subject to permissions/revi
 | All posts trigger | Conditional | Technically possible if webhooks cover posts/reels; increases rate-limit/spam risk. Needs conservative caps. |
 | DM keyword auto-replies | Conditional | Requires messaging webhooks/permissions and careful window/policy handling. |
 | Inbox/conversation view | Conditional | Limited to events/data exposed by API/webhooks. Do not claim full historical inbox sync. |
-| Flow builder (visual) | Supported (UI) / Conditional (execution) | Visual editor is feasible client-side (React Flow). Full execution engine needs careful policy-aware step runner. |
+| Flow builder (visual) | Supported (editor and runner) / Conditional (live sends) | Saved, published comment graphs run through the queue. Verify permissions and schedule queue drains. See [execution model](ARCHITECTURE.md#flow-execution). |
 | Smart delays / follow-ups | Conditional | Scheduling is feasible, but sending is only allowed inside Meta-permitted windows. Delay does not extend permission. |
 | Send HTTP Request node | Supported (with SSRF guards) | Must block private IPs/localhost/metadata, HTTPS-only, timeout/size limits. |
 | Google Sheets integration | Conditional | OAuth + quotas + token handling add complexity. CSV export is the free-first baseline. |
@@ -99,7 +99,7 @@ Legend: **Supported** = feasible with official APIs (subject to permissions/revi
 ### Defer until verified / next phase
 - Official follower verification (blocked unless proven).
 - Full historical inbox sync.
-- Full flow execution engine (editor exists; execution needs more work).
+- Triggers beyond matching comments and unsupported live messaging capabilities.
 - AI FAQ provider integration (keep rule-based only).
 - Google Sheets OAuth sync.
 - Media attachment sending beyond verified supported formats.

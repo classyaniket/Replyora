@@ -50,6 +50,7 @@ export default function PrivacyPage() {
           <li><strong>Meta (Instagram/Graph APIs):</strong> provides the platform APIs and webhooks.</li>
           <li><strong>Supabase:</strong> database and storage (if configured by the owner).</li>
           <li><strong>Vercel (or chosen host):</strong> application hosting and serverless/runtime logs.</li>
+          <li><strong>Optional flow action receivers:</strong> a configured HTTPS endpoint may receive an action name and internal job, automation and run IDs. Replyora does not include comment text or recipient IDs in these requests.</li>
           <li><strong>Optional AI provider:</strong> only when enabled and asked by the owner, receives the owner’s questions, automation names, rule metadata, matched keyword labels and aggregated statistics. Replyora does not include message content, raw events or contact identifiers from its database in those requests.</li>
           <li><strong>Google Drive / external link destinations:</strong> only when the owner chooses to share links; those services have their own policies.</li>
         </ul>
@@ -68,7 +69,7 @@ export default function PrivacyPage() {
       </Section>
 
       <Section title="7. Retention">
-        <p>We keep data only as long as needed for the purposes above, unless a longer period is required by law or for legitimate security/audit reasons. The owner can delete stored data by disconnecting the Instagram account, removing records from the database, or requesting deletion (see Data Deletion page).</p>
+        <p>We keep data only as long as needed for the purposes above, unless a longer period is required by law or for legitimate security/audit reasons. Disconnecting stops unfinished flows and removes access tokens; it does not erase existing webhook receipts, queue records, flow history or logs. The owner can remove those records from the database or request deletion (see Data Deletion page).</p>
       </Section>
 
       <Section title="8. Your rights and requests">

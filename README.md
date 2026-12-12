@@ -2,7 +2,7 @@
 
 **Replyora** is a private, single-owner, phone-first Instagram automation dashboard built on **official Meta/Instagram APIs only**. It is inspired by the public workflow patterns of comment-to-DM automation tools, but it is an original product with no copied branding, source code, or proprietary assets.
 
-> **Status:** foundation/MVP build. Core flows are implemented with honest capability gating. Features that depend on Meta App Review, live permissions, or undocumented APIs are marked as conditional/unavailable in-app and in the docs.
+> **Status:** Single-owner app. Publishing a flow or enabling AI is opt-in. Live messaging depends on current Meta permissions, review and account capabilities; validate with a test account before enabling a production automation.
 
 ## What it does (core)
 
@@ -10,8 +10,10 @@
 - **Instagram connection (official OAuth)** — Meta OAuth start/callback routes, signed single-use state, server-side token exchange, encrypted token storage model, disconnect/reconnect flow.
 - **Webhook receiver** — Meta webhook verification (GET) and signed event intake (POST) with signature verification, payload validation, and idempotency keys.
 - **Comment-to-DM automations** — keyword/any-comment matching, public-reply variants (optional), private-reply flow, opening DM with a reply button, postback continuation, Drive/HTTPS link delivery, safe fallback handling.
-- **Queue + safety** — idempotent event handling, rate-aware send queue, retry/backoff for retryable errors, dead-letter state, global/per-automation pause.
-- **Analytics** — honest event-sourced metrics (sent/failed/triggered/button-tap/redirect click). No fabricated reads/deliveries/downloads.
+- **Flow Builder** — saved drafts and published comment workflows, branching, quick-reply waits, tracked links, scheduled follow-ups, optional HTTPS actions and run history.
+- **Queue + safety** — idempotent event handling, rate-aware send queue, retry/backoff for retryable errors, dead letters, per-automation pause and global test mode.
+- **Analytics** — event-based date comparisons, interactive charts, automation drilldowns, keyword/media/time breakdowns, event log and CSV. No fabricated reads, deliveries or downloads.
+- **AI Assistant** — optional owner-only questions with live report and queue evidence from Supabase.
 - **Premium mobile-first UI** — overview, automations, flow builder, inbox, audience, analytics, resources, forms, FAQ, settings, health, and legal pages.
 - **Legal & privacy** — Privacy Policy, Terms, and Data Deletion pages (drafts for review).
 
@@ -19,7 +21,7 @@
 
 - Official Meta/Instagram APIs only. **No scraping, no unofficial endpoints, no password/session-cookie collection.**
 - No secrets in client code, logs, or git. Secrets are server-side env vars only.
-- No fake analytics. Metrics are derived from real events or clearly labelled.
+- No fake analytics. Reports use recorded events. A failed query shows an unavailable state, never sample data.
 - “Unlimited” = no arbitrary product paywalls. Platform rate limits/quotas still apply and are shown honestly.
 - Follow verification is **not assumed**. The UI only treats follow status as verified if an official, permissioned API capability is confirmed; otherwise it shows an explicit unverified/manual option.
 
@@ -33,9 +35,9 @@
 
 ## Quick start (local)
 
-1. Install deps:
+1. Use Node.js 22 and install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 2. Copy env template and fill values (names/purpose are documented inside):
    ```bash
@@ -56,9 +58,24 @@ See [`.env.example`](./.env.example) for the full list (names and purpose only).
 ## Supabase setup
 
 1. Create a Supabase project (free tier).
-2. Apply the SQL files in [`supabase/migrations`](./supabase/migrations) in numeric order before deploying. Existing installations should run only unapplied migrations. `0002` adds live reporting and imports historical resource redirect requests.
+2. Apply the SQL files in [`supabase/migrations`](./supabase/migrations) in numeric order before deploying. Run **only unapplied** migrations:
+   - `0001_init.sql` — original schema (skip on existing PR #1 installs).
+   - `0002_event_analytics.sql` — reporting views/RPC; imports existing resource redirect requests without inventing attribution.
+   - `0003_flow_engine.sql` — graph storage constraints, run state, queue admission and transactional outcome events. Required even for standard replies.
 3. Confirm RLS is enabled (the migration enables it).
-4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in your environment.
+4. Configure `APP_SESSION_SECRET`, `OWNER_PASSWORD`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. With a configured database, a valid owner session is required to use the workspace.
+
+**Upgrade from PR #1:** Back up first. Apply the migrations during a coordinated rollout with the old worker and webhook drains stopped; do not run old and new workers together. Outcome and redirect logging move into Postgres. Legacy pending jobs without a verifiable messaging window are cancelled on claim, not blindly sent. Existing automations continue to use standard replies until you explicitly publish a flow.
+
+## Publish a flow
+
+1. Save an automation with its trigger, keywords and safety settings. Keep it in draft while designing. Open **Flow Builder** and choose that automation. The initial canvas uses the first configured variants, not all alternatives. `/flows/starter` remains a browser-only design/export tool. Importing JSON never publishes it.
+2. Connect steps by dragging or via **Node properties → Next step**. A condition needs separate Yes/No destinations. Add a button directly after the first DM to wait for an interaction before sending more. A follow-up requires a delay first. Attach a saved resource to insert a signed redirect at `{resource_link}` or append it to the text.
+3. **Test path without sending** previews an eligible comment, branches and taps locally. **Save draft** does not affect execution. **Publish** validates the current graph and replaces standard messages for **new matches**; it does not activate a draft automation. Inspect **Latest runs** and the automation’s Analytics. **Unpublish** restores standard replies and stops outstanding runs. Already-issued network requests cannot be recalled.
+4. Configure a trusted scheduler to call `POST /api/queue/process` regularly (for example every minute) with `Authorization: Bearer $CRON_SECRET`. GET is also supported. Use your deployed HTTPS origin, keep the token in the scheduler’s secret store and check that its cadence suits your delays. The webhook attempts a small drain, **not** a background timer. Delayed steps, retries, expired waits and long flows require subsequent drains.
+5. Verify approved Meta permissions and payloads on an account you control. `REPLYORA_FORCE_TEST_MODE=true` blocks real messages and flow actions; it cancels rather than simulates runs. Only activate production rules when ready.
+
+Optional `FLOW_ACTIONS` is a server-only JSON object mapping action names to trusted HTTPS webhook URLs. Leave it empty to disallow actions. The editor selects a configured **name**, never a URL. Review the [execution model and payload](docs/ARCHITECTURE.md#flow-execution) and use receivers that deduplicate requests.
 
 ## Analytics and optional AI Assistant
 
@@ -94,8 +111,8 @@ See [`docs/META_SETUP.md`](./docs/META_SETUP.md) for the step-by-step checklist 
 - OAuth state is random, signed, single-use, short-lived (HttpOnly cookie).
 - Access tokens encrypted at rest (AES-256-GCM) using `TOKEN_ENCRYPTION_KEY`.
 - RLS on exposed tables; service-role key used only in server routes.
-- SSRF guard on outbound HTTP-request nodes (HTTPS only, blocks localhost/private/link-local/metadata ranges, redirect re-check, size/timeout caps).
-- No secrets/PII in logs.
+- SSRF guard on outbound HTTP-request nodes (HTTPS only, blocks localhost/private/link-local/metadata ranges, no redirects, DNS pinning, size/timeout caps).
+- Protect webhook receipts, queue payloads and event logs as private data. Set an appropriate retention and deletion policy.
 
 ## Scripts
 
