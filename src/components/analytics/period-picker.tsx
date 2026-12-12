@@ -17,7 +17,7 @@ export function PeriodPicker({ period, options, action = "/analytics" }: {
             const active = range.from === period.from && range.to === period.to;
             return <Link key={days} prefetch={false} href={`${action}?${periodQuery(range)}`}
               aria-current={active ? "page" : undefined}
-              className={`btn-ghost btn-sm ${active ? "bg-[var(--accent-soft)] text-[var(--accent)]" : ""}`}>{days} days</Link>;
+              className={`btn-ghost btn-sm whitespace-nowrap px-1.5 sm:px-3 ${active ? "bg-[var(--accent-soft)] text-[var(--accent)]" : ""}`}>{days} days</Link>;
           })}
         </div>
       </div>

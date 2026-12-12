@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { ActivityChart } from "@/components/dashboard/activity-chart";
 import { listAutomations, listDailyMetrics, listEvents } from "@/lib/data";
 import { isSupabaseConfigured, isMetaConfigured, isOwnerAuthConfigured, isTokenEncryptionConfigured, getMetaOAuthRedirectUri, getWebhookCallbackUrl } from "@/lib/env";
-import { formatDateTime, percent } from "@/lib/utils";
+import { formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -87,7 +87,7 @@ export default async function DashboardPage() {
         <StatCard
           label="Button taps (14d)"
           value={hasMetrics ? totals.taps : "—"}
-          change={!hasMetrics ? undefined : totals.triggered > 0 ? `${percent(totals.taps, totals.triggered)}% of triggers` : "No triggers yet"}
+          change={hasMetrics ? `${totals.clicks} resource redirects` : undefined}
           icon={<MousePointerClick size={18} />}
           tone="brand"
         />
@@ -98,7 +98,7 @@ export default async function DashboardPage() {
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 className="section-title">Activity</h2>
-              <p className="mt-1 text-sm text-[var(--fg-muted)]">Triggers and confirmed private replies over the last 14 days.</p>
+              <p className="mt-1 text-sm text-[var(--fg-muted)]">Triggers and API-accepted private replies over the last 14 days.</p>
             </div>
             <div className="flex items-center gap-3 text-xs text-[var(--fg-muted)]">
               <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#6a5cff]" />Triggered</span>

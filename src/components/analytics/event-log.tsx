@@ -38,7 +38,7 @@ export async function EventLog({ report, params }: { report: Report; params: Rec
       </div>
       {!result ? <p className="muted p-6 text-sm">Event log unavailable. Refresh to try again.</p> : <>
         <div className="overflow-x-auto">
-          <table className="table min-w-[760px]">
+          <table className="table w-full min-w-[760px]">
             <thead><tr><th>Time · UTC</th><th>Status</th><th>Event</th><th>Summary</th><th>Automation</th></tr></thead>
             <tbody>
               {result.events.map((ev) => (

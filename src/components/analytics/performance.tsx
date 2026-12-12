@@ -70,11 +70,14 @@ export function AutomationTable({ report }: { report: Report }) {
   return (
     <section className="card min-w-0">
       <div className="px-5 py-4 sm:px-6">
-        <h2 className="section-title">Automation performance</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="section-title">Automation performance</h2>
+          {period.automation && <Link className="text-sm font-medium text-brand-600" href={`/flows/${period.automation}`}>View flow and recent runs →</Link>}
+        </div>
         <p className="muted mt-1 text-sm">Select an automation to isolate attributed events. Unattributed events and deleted rules appear only in overall totals.</p>
       </div>
       <div className="overflow-x-auto">
-        <table className="table min-w-[800px]">
+        <table className="table w-full min-w-[800px]">
           <thead><tr><th>Automation</th><th>Status now</th><th>Triggers</th><th>DMs sent</th><th>Failed</th><th>Acceptance</th><th>Taps</th><th>Redirects</th></tr></thead>
           <tbody>
             {performance.map((a) => <tr key={a.id} className="tabular-nums hover:bg-[var(--bg-muted)]/30">
@@ -119,8 +122,9 @@ export function Breakdowns({ report }: { report: Report }) {
         <h2 className="section-title">Send diagnostics</h2>
         <dl className="mt-3 divide-y text-sm">
           {[
+            ...(!report.period.automation ? [["Inbound DMs (account)", t.dmsReceived]] : []),
             ["Opening DMs (in private replies)", t.openingDmsSent], ["Private reply failures", t.privateRepliesFailed], ["Main DM failures", t.mainDmsFailed],
-            ["Retries scheduled", t.retries], ["Rate limits", t.rateLimitedEvents], ["Duplicates ignored", t.duplicateEventsIgnored], ["Blocked by test mode", t.testBlocked],
+            ["Retries scheduled", t.retries], ["Provider rate limits", t.rateLimitedEvents], ["Duplicates ignored", t.duplicateEventsIgnored], ["Blocked by test mode", t.testBlocked],
           ].map(([label, n]) => <div key={label} className="flex justify-between gap-2 py-2.5"><dt className="muted">{label}</dt><dd className="font-semibold">{n}</dd></div>)}
         </dl>
         <Link className="mt-3 inline-block text-sm font-medium text-brand-600" href="/settings/health">Current queue health →</Link>

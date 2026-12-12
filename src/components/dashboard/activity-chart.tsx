@@ -21,6 +21,8 @@ const views = [
   { label: "Trigger activity", first: "automationsTriggered", second: "privateRepliesSent", names: ["Triggered", "Private replies sent"] },
   { label: "DM outcomes", first: "dmsSent", second: "dmsFailed", names: ["Accepted", "Failed"] },
   { label: "Engagement", first: "buttonTaps", second: "linkClicks", names: ["Taps", "Redirects"] },
+  { label: "Flow activity", first: "flowsStarted", second: "flowsCompleted", names: ["Started", "Completed"] },
+  { label: "Follow-ups", first: "followUpsScheduled", second: "followUpsSent", names: ["Scheduled", "Sent"] },
   { label: "Queue health", first: "retries", second: "rateLimitedEvents", names: ["Retries", "Rate limits"] },
 ] as const;
 
@@ -86,6 +88,7 @@ export function ActivityChart({ data, interactive = false }: { data: DailyMetric
               type="monotone"
               dataKey={view.first}
               name={view.names[0]}
+              isAnimationActive={false}
               dot={data.length === 1}
               stroke="#6a5cff"
               strokeWidth={2}
@@ -95,8 +98,10 @@ export function ActivityChart({ data, interactive = false }: { data: DailyMetric
               type="monotone"
               dataKey={view.second}
               name={view.names[1]}
+              isAnimationActive={false}
               dot={data.length === 1}
               stroke="#2abf90"
+              strokeDasharray="6 3"
               strokeWidth={2}
               fill="url(#colorSent)"
             />
