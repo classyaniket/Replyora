@@ -79,6 +79,8 @@ export function graphErrors(graph: FlowGraph, gate: Gate = "off"): string[] {
     } else if (outgoing.length !== 1 || outgoing[0].sourceHandle) fail("connect exactly one next step.");
     if (d.kind === "message") {
       if (!d.text?.trim()) fail("write a message.");
+      if (/\bhttp:\/\//i.test(d.text ?? "")) fail("use HTTPS for links.");
+      if (gate === "manual" && d.channel === "public" && /https?:\/\/|www\./i.test(d.text ?? "")) fail("do not share links publicly before manual confirmation.");
       if (d.channel === "public" && (d.resourceId || (d.text?.length ?? 0) > 300)) fail("public replies are limited to 300 characters and cannot attach a resource.");
       if (d.channel === "follow_up" && parents.some((p) => p.kind !== "delay")) fail("put a delay immediately before a follow-up.");
       if (!d.resourceId && /\{(resource_link|link)\}/.test(d.text ?? "")) fail("pick a resource for the link token.");
@@ -92,19 +94,36 @@ export function graphErrors(graph: FlowGraph, gate: Gate = "off"): string[] {
   }
   if (errors.size) return [...errors];
 
+  // Check *all* branches for loops, including ones an interaction predicate
+  // might rule out at runtime. Validate consent separately on possible paths.
+  const path = new Set<string>();
+  const reached = new Set<string>();
+  function checkConnections({ id }: FlowNode) {
+    if (path.has(id)) { errors.add("Remove the loop. Every branch must finish."); return; }
+    if (reached.has(id)) return;
+    reached.add(id);
+    path.add(id);
+    for (const edge of edges.filter((e) => e.source === id)) {
+      checkConnections(nodes.find((n) => n.id === edge.target)!);
+    }
+    path.delete(id);
+  }
+  checkConnections(entryNode(graph));
+  if (reached.size !== nodes.length) errors.add("Connect or remove every step not reachable from the trigger.");
+  if (errors.size) return [...errors];
+
   // Memoize the policy state as well as the node. A merged branch may have
   // consent on one path but not another. This stays bounded even on diamond DAGs.
   const visited = new Set<string>();
-  const path = new Set<string>();
-  const reached = new Set<string>();
   function visit(node: FlowNode, phase: "comment" | "replied" | "interacted", publicSent: boolean) {
     const { id, data } = node;
-    if (path.has(id)) { errors.add("Remove the loop. Every branch must finish."); return; }
     const key = `${id}:${phase}:${publicSent}`;
     if (visited.has(key)) return;
     visited.add(key);
-    reached.add(id);
-    path.add(id);
+    if (data.kind === "condition" && data.predicate === "interacted") {
+      visit(nextNode(graph, id, phase === "interacted" ? "yes" : "no"), phase, publicSent);
+      return;
+    }
     if (data.kind === "message") {
       if (data.channel === "public") {
         if (publicSent || phase === "interacted") errors.add("Use at most one public reply, before interaction.");
@@ -113,7 +132,7 @@ export function graphErrors(graph: FlowGraph, gate: Gate = "off"): string[] {
         if (phase === "replied") errors.add("A second DM needs a quick reply from the commenter first.");
         if (phase !== "interacted") {
           if (data.channel === "follow_up") errors.add("Follow-ups require a button interaction.");
-          if (gate === "manual" && (nextNode(graph, id).data.kind !== "button" || data.resourceId || /https?:\/\//i.test(data.text ?? ""))) {
+          if (gate === "manual" && (nextNode(graph, id).data.kind !== "button" || data.resourceId || /https?:\/\/|www\./i.test(data.text ?? ""))) {
             errors.add("Manual confirmation requires a button before sharing links.");
           }
           phase = "replied";
@@ -124,10 +143,8 @@ export function graphErrors(graph: FlowGraph, gate: Gate = "off"): string[] {
     for (const edge of edges.filter((e) => e.source === id)) {
       visit(nodes.find((n) => n.id === edge.target)!, phase, publicSent);
     }
-    path.delete(id);
   }
   visit(entryNode(graph), "comment", false);
-  if (reached.size !== nodes.length) errors.add("Connect or remove every step not reachable from the trigger.");
   return [...errors];
 }
 
@@ -143,7 +160,7 @@ export function matchingConditions(graph: FlowGraph, input: MatchFacts): string[
     switch (data.predicate) {
       case "contains": return text.includes(value);
       case "equals": return text === value;
-      case "media": return input.mediaId === value;
+      case "media": return input.mediaId?.toLowerCase() === value;
       case "keyword": return input.matchedKeyword?.toLowerCase() === value;
       default: return false;
     }

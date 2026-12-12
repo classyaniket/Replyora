@@ -61,6 +61,24 @@ test("invalid graphs, loops, disconnected paths and non-interactive DM branches 
   assert.match(graphErrors(double).join(), /second DM/);
 });
 
+test("a merged branch may send follow-ups only on its interacted path; manual gates protect links", () => {
+  const merged: FlowGraph = { ...graph,
+    nodes: [...graph.nodes, node("merge", { kind: "condition", predicate: "interacted" })],
+    edges: [
+      ...graph.edges.filter((e) => e.source !== "action" && e.source !== "tap"),
+      edge("action", "merge"), edge("tap", "merge"), edge("merge", "main", "yes"), edge("merge", "end", "no"),
+    ],
+  };
+  assert.deepEqual(graphErrors(merged, "manual"), []);
+  assert.equal(planStep(merged, "merge", [], false).type, "end");
+  assert.equal(planStep(merged, "merge", [], true).node.id, "main");
+  const bypass = { ...merged, edges: merged.edges.map((e) => e.source === "merge" && e.sourceHandle === "no" ? edge("merge", "delay", "no") : e) };
+  assert.match(graphErrors(bypass).join(), /Follow-ups require/);
+  const link = { ...graph, nodes: graph.nodes.map((n) => n.id === "opening" ? node(n.id, { kind: "message", text: "https://example.org/doc" }) : n) };
+  assert.match(graphErrors(link, "manual").join(), /before sharing links/);
+  assert.deepEqual(graphErrors(link, "off"), []);
+});
+
 test("policy windows use signed event timestamps, not worker arrival; reply comments are recognized", () => {
   const now = Date.parse("2025-04-20T12:00:00Z");
   assert.equal(windowEnd(String(now / 1000), "comment", now), "2025-04-27T12:00:00.000Z");
