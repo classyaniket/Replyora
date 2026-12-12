@@ -9,6 +9,7 @@ create table if not exists public.flow_runs (
   automation_id uuid not null references public.automations(id) on delete cascade,
   idempotency_key text not null unique,
   graph jsonb not null,
+  matched_revision timestamptz not null,
   cursor text not null,
   state text not null default 'ready' check (state in ('ready','queued','waiting','completed','failed','cancelled')),
   condition_hits text[] not null default '{}',
@@ -40,8 +41,11 @@ create index if not exists send_queue_sent_at_idx on public.send_queue(sent_at) 
 create or replace function public.check_flow_start() returns trigger language plpgsql set search_path = public as $$
 declare rule automations%rowtype;
 begin
+  perform 1 from connected_accounts where ig_user_id = new.ig_user_id and status = 'connected' for share;
+  if not found then raise exception 'Account not connected'; end if;
   select * into rule from automations where id = new.automation_id for update;
-  if rule.status is distinct from 'active' or (rule.follow_gate_enabled and rule.follow_gate_mode <> 'manual_confirm') then
+  if rule.status is distinct from 'active' or rule.updated_at is distinct from new.matched_revision
+      or (rule.follow_gate_enabled and rule.follow_gate_mode <> 'manual_confirm') then
     raise exception 'Automation not eligible';
   end if;
   perform 1 from automation_steps where automation_id = new.automation_id and step_type = 'flow'
@@ -74,6 +78,8 @@ $$;
 drop trigger if exists trg_stop_account_flows on public.connected_accounts;
 create trigger trg_stop_account_flows after update of status on public.connected_accounts for each row
   when (old.status = 'connected' and new.status <> 'connected') execute function public.stop_automation_flows();
+drop trigger if exists trg_remove_account_flows on public.connected_accounts;
+create trigger trg_remove_account_flows after delete on public.connected_accounts for each row execute function public.stop_automation_flows();
 drop trigger if exists trg_stop_flows on public.automations;
 create trigger trg_stop_flows after update of status,follow_gate_mode,follow_gate_enabled on public.automations for each row
   when ((new.status <> 'active' and old.status <> new.status) or old.follow_gate_mode <> new.follow_gate_mode or old.follow_gate_enabled <> new.follow_gate_enabled)
@@ -130,15 +136,62 @@ begin
     insert into event_logs(source,event_type,status,summary,automation_id,meta)
     values ('system','follow_up.cancelled','skipped','Follow-up cancelled.',new.automation_id,jsonb_build_object('runId',new.id));
   end if;
+  if event = 'cancelled' and new.reason = 'Forced test mode.' then
+    insert into event_logs(source,event_type,status,summary,automation_id,meta)
+    values ('system','send.test_blocked','skipped','Test mode blocked the flow.',new.automation_id,jsonb_build_object('runId',new.id));
+  end if;
   return null;
 end;
 $$;
 drop trigger if exists trg_log_flow_transition on public.flow_runs;
 create trigger trg_log_flow_transition after insert or update of state, cursor on public.flow_runs for each row execute function public.log_flow_transition();
 
+-- Record a worker outcome together with the queue update and flow transition.
+-- Losing a worker after commit cannot leave an accepted send out of analytics.
+create or replace function public.log_reply_outcome() returns trigger language plpgsql set search_path = public as $$
+declare
+  event text;
+  outcome text;
+  description text;
+  action boolean := new.kind = 'flow_action';
+  category text := new.last_error_category;
+begin
+  if new.status = 'sent' then
+    event := case when action then 'flow.action_sent' else 'dm.' || new.kind || '_sent' end;
+    outcome := 'ok';
+    description := case when action then 'HTTPS action accepted.' else 'Message sent (' || new.kind || ').' end;
+  elsif new.status = 'retry' then
+    event := 'queue.retry_scheduled';
+    outcome := 'warning';
+    description := 'Send failed; retry scheduled (' || coalesce(category,'unknown') || ').';
+  elsif new.status = 'skipped' then
+    event := case when category = 'test_mode' then 'send.test_blocked' else 'queue.cancelled' end;
+    outcome := 'skipped';
+    description := 'Job skipped: ' || coalesce(category,'unknown');
+  elsif category = 'unknown_outcome' then
+    event := 'queue.unknown_outcome';
+    outcome := 'error';
+    description := 'Worker interrupted. Verify the remote outcome before retrying.';
+  else
+    event := case when action then 'flow.action_failed' else 'dm.' || new.kind || '_failed' end;
+    outcome := 'error';
+    description := case when action then 'HTTPS action failed.' else 'Message failed (' || coalesce(category,'unknown') || ').' end;
+  end if;
+  insert into event_logs(source,event_type,status,summary,automation_id,contact_label,idempotency_key,meta)
+  values ('system',event,outcome,description,new.automation_id,new.contact_label,new.idempotency_key,
+    jsonb_strip_nulls(jsonb_build_object('queueId',new.id,'runId',new.flow_run_id,'attempt',new.attempts,
+      'category',category,'nextRunAt',case when new.status = 'retry' then new.run_at end)));
+  return null;
+end;
+$$;
+drop trigger if exists trg_log_reply_outcome on public.send_queue;
+create trigger trg_log_reply_outcome after update of status on public.send_queue for each row
+  when (old.status = 'processing' and new.status in ('sent','retry','failed','dead_letter','skipped'))
+  execute function public.log_reply_outcome();
+
 -- Serialize only admission (not network I/O) so multiple workers share the same
 -- safety budget. Pending attempts count against caps while another worker sends.
-create or replace function public.claim_reply_job(p_id uuid, p_per_minute integer) returns text
+create or replace function public.claim_reply_job(p_id uuid, p_per_minute integer, p_attempts integer) returns text
 language plpgsql security invoker set search_path = public as $$
 declare
   job send_queue%rowtype;
@@ -148,7 +201,8 @@ declare
   hour_count integer;
 begin
   perform pg_advisory_xact_lock(73158141);
-  select * into job from send_queue where id = p_id and status in ('queued','retry') and run_at <= now() for update;
+  select * into job from send_queue where id = p_id and status in ('queued','retry')
+    and run_at <= now() and attempts = p_attempts for update;
   if not found then return 'unavailable'; end if;
   select * into rule from automations where id = job.automation_id;
   if rule.id is null or (rule.status <> 'active' and not (rule.status = 'paused' and rule.trigger_scope = 'next_post')) then
@@ -156,6 +210,7 @@ begin
   elsif job.flow_run_id is not null and not exists (
     select 1 from flow_runs where id = job.flow_run_id and state = 'queued' and expires_at > now()
   ) then reason := 'flow_inactive_or_expired';
+  elsif job.flow_run_id is null and job.payload->>'expiresAt' is null then reason := 'window_unverified';
   elsif job.payload->>'expiresAt' is not null and (job.payload->>'expiresAt')::timestamptz <= now() then reason := 'window_expired';
   end if;
   if reason is not null then
@@ -179,6 +234,6 @@ end;
 $$;
 
 revoke all on function public.check_flow_start(), public.stop_automation_flows(), public.sync_flow_job(),
-  public.log_flow_transition(), public.claim_reply_job(uuid,integer) from public,anon,authenticated;
-grant execute on function public.claim_reply_job(uuid,integer) to service_role;
+  public.log_flow_transition(), public.log_reply_outcome(), public.claim_reply_job(uuid,integer,integer) from public,anon,authenticated;
+grant execute on function public.claim_reply_job(uuid,integer,integer) to service_role;
 commit;

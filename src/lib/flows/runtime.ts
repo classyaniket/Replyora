@@ -26,7 +26,7 @@ export async function startPublishedFlow(rule: Automation, event: Comment, match
       return true;
     }
     const { error } = await requireSupabaseAdmin().from("flow_runs").insert({
-      automation_id: rule.id, idempotency_key: key, graph, cursor: entryNode(graph).id,
+      automation_id: rule.id, matched_revision: rule.updatedAt, idempotency_key: key, graph, cursor: entryNode(graph).id,
       ig_user_id: event.igUserId, comment_id: event.commentId, commenter_id: event.commenterId ?? null,
       condition_hits: matchingConditions(graph, { ...event, matchedKeyword }), expires_at: expiresAt,
     });

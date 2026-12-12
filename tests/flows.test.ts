@@ -86,15 +86,16 @@ test("Postgres coordinates competing workers, retries, waits, expiry, pause and 
   const rule = crypto.randomUUID();
   await db.exec("set role authenticated");
   await assert.rejects(db.query("select * from flow_runs"), /permission denied/);
-  await assert.rejects(db.query("select claim_reply_job($1, 10)", [rule]), /permission denied/);
+  await assert.rejects(db.query("select claim_reply_job($1, 10, 0)", [rule]), /permission denied/);
   await db.exec("set role service_role");
   const sql = async (query: string, values: unknown[] = []) => (await db.query<Record<string, unknown>>(query, values)).rows;
+  await sql("insert into connected_accounts(ig_user_id) values('ig')");
   await sql("insert into automations(id,name,status) values($1,'Flow test','active')", [rule]);
   await sql("insert into automation_steps(automation_id,step_type,config) values ($1,'flow',$2)", [rule, { draft: graph, published: graph }]);
   async function start() {
     const id = crypto.randomUUID();
-    await sql(`insert into flow_runs(id,automation_id,idempotency_key,graph,cursor,ig_user_id,comment_id,commenter_id,expires_at)
-      values ($1,$2,$3,$4,'trigger','ig','comment','sender',now()+interval '7 days')`, [id, rule, id, graph]);
+    await sql(`insert into flow_runs(id,automation_id,idempotency_key,graph,cursor,ig_user_id,comment_id,commenter_id,expires_at,matched_revision)
+      select $1,id,$2,$3,'trigger','ig','comment','sender',now()+interval '7 days',updated_at from automations where id=$4`, [id, id, graph, rule]);
     return id;
   }
   const state = async (run: string) => (await sql("select state, cursor from flow_runs where id=$1", [run]))[0];
@@ -104,18 +105,19 @@ test("Postgres coordinates competing workers, retries, waits, expiry, pause and 
       values ($1,$2,$3,$4,'opening_dm',$5)`, [id, rule, run, id, { flow: { cursor, node, next, after } }]);
     return id;
   }
-  const claim = async (job: string, cap = 10) => (await sql("select claim_reply_job($1,$2) outcome", [job, cap]))[0].outcome;
-  const accept = async (job: string) => sql("update send_queue set status='sent', sent_at=now() where id=$1", [job]);
+  const claim = async (job: string, cap = 10, attempts = 0) => (await sql("select claim_reply_job($1,$2,$3) outcome", [job, cap, attempts]))[0].outcome;
+  const accept = async (job: string) => sql("update send_queue set status='sent', last_error_category=null, sent_at=now() where id=$1", [job]);
   const run = await start();
   const job = await queue(run);
   await assert.rejects(queue(run), /no longer eligible/);
   assert.equal(await claim(job), "claimed");
   assert.equal(await claim(job), "unavailable");
-  await sql("update send_queue set status='retry', run_at=now()+interval '5 minutes' where id=$1", [job]);
+  await sql("update send_queue set status='retry', attempts=1, last_error_category='rate_limit', run_at=now()+interval '5 minutes' where id=$1", [job]);
   assert.equal(await claim(job), "unavailable");
   assert.deepEqual(await state(run), { state: "queued", cursor: "opening" });
   await sql("update send_queue set run_at=now() where id=$1", [job]);
-  assert.equal(await claim(job), "claimed");
+  assert.equal(await claim(job), "unavailable"); // stale attempt count
+  assert.equal(await claim(job, 10, 1), "claimed");
   await accept(job);
   assert.deepEqual(await state(run), { state: "waiting", cursor: "tap" });
   const resume = (who: string) => sql(`update flow_runs set state='ready', cursor='main', recipient_id=$2, run_at=now()
@@ -129,6 +131,13 @@ test("Postgres coordinates competing workers, retries, waits, expiry, pause and 
   assert.equal(await claim(main), "claimed");
   await accept(main);
   assert.deepEqual(await state(run), { state: "completed", cursor: "end" });
+  assert.deepEqual(await sql("select event_type from event_logs where meta->>'queueId'=$1 order by created_at", [job]),
+    [{ event_type: "queue.retry_scheduled" }, { event_type: "dm.opening_dm_sent" }]);
+  const disconnected = await start();
+  await sql("update connected_accounts set status='disconnected'");
+  assert.equal((await state(disconnected)).state, "cancelled");
+  await assert.rejects(start(), /Account not connected/);
+  await sql("update connected_accounts set status='connected'");
   const expired = await start();
   const late = await queue(expired);
   await sql("update flow_runs set expires_at=now() where id=$1", [expired]);
@@ -146,4 +155,27 @@ test("Postgres coordinates competing workers, retries, waits, expiry, pause and 
   await sql(`update automation_steps set config=jsonb_set(config,'{published}','null')`);
   assert.equal((await state(once)).state, "cancelled");
   assert.deepEqual(await sql("select event_type from event_logs where event_type = 'flow.completed'"), [{ event_type: "flow.completed" }]);
+});
+
+test("queue results count only committed API outcomes and reject legacy jobs with no verified window", async (t) => {
+  const db = await database();
+  t.after(() => db.close());
+  await migrate(db, "0002_event_analytics");
+  await migrate(db, "0003_flow_engine");
+  await db.exec(`set role service_role;
+    insert into automations(name,status) values ('Queue test','active');
+    insert into send_queue(automation_id,kind,idempotency_key,status)
+      select id,kind,category,'processing' from automations cross join (values
+        ('private_reply','test_mode'), ('opening_dm','permission'), ('main_dm','unknown_outcome'),
+        ('flow_action','accepted'), ('follow_up_dm','rate_limit')) inputs(kind,category);
+    update send_queue set last_error_category = nullif(idempotency_key,'accepted'),
+      status = case idempotency_key when 'test_mode' then 'skipped' when 'accepted' then 'sent'
+        when 'rate_limit' then 'failed' else 'dead_letter' end;
+    update send_queue set status=status;
+    insert into send_queue(automation_id,kind,idempotency_key) select id,'private_reply','legacy' from automations;
+    select claim_reply_job(id,10,0) from send_queue where idempotency_key='legacy';`);
+  const events = await db.query<{ event_type: string }>("select event_type from event_logs order by event_type");
+  assert.deepEqual(events.rows.map((row) => row.event_type), [
+    "dm.follow_up_dm_failed", "dm.opening_dm_failed", "flow.action_sent", "queue.cancelled", "queue.unknown_outcome", "send.test_blocked",
+  ]);
 });
