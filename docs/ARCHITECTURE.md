@@ -48,7 +48,7 @@ Meta Webhooks  ----------------------+
 
 ## Data model (summary)
 
-See `supabase/migrations/0001_init.sql` for the full schema.
+Apply `supabase/migrations/*.sql` in numeric order.
 
 Core tables:
 - `connected_accounts` — Instagram account metadata/status.
@@ -59,18 +59,26 @@ Core tables:
 - `event_logs` — audit/analytics event trail.
 - `send_queue` — outbound message jobs with retry state.
 - `contacts` — audience records from observed events.
-- `analytics_daily` — daily aggregates (optional/materialized by jobs).
+- `analytics_daily` — original, unpopulated table retained for compatibility, not used for reporting.
 - `resource_links`, `link_clicks` — link library and redirect click logs.
 - `faq_items`, `forms`, `form_submissions` — optional modules.
 - `data_deletion_requests`, `audit_logs` — privacy/compliance.
 
-## Event taxonomy (initial)
+## Reporting
+
+`replyora_analytics` is a service-only, security-invoker Postgres aggregate over `event_logs`. It filters UTC calendar days (inclusive, 1–366 days) and optionally an automation ID, compares the immediately preceding equal-length period and returns counts, ranked breakdowns and current automation metadata. Counts are not sampled from the paginated log. A day with no rows is zero only after a successful query. Today may be partial. The overview, CSV, analytics and automation list use `src/lib/analytics/metrics.ts` for consistent definitions; the list uses lifetime counts via `automations_with_activity`.
+
+- Triggers count matched comment rules, including any-comment matches. Keywords count only recorded matched keywords. Raw inbound comments and ordinary DMs are account-wide, not attributable to a rule.
+- Accepted DMs include private replies (opening DMs are a subset), main DMs and follow-ups. Public replies are separate. Acceptance is sent / (sent + terminal failure); retries and test-mode blocks are not failures. Volumes are not a unique-user conversion funnel.
+- Postbacks are attributed when correlated to sent buttons. Identical library URLs in the main link or opening URL field are delivered via signed redirects when `NEXT_PUBLIC_APP_URL` is HTTPS. HMAC tags bind automation and resource, not a person. Direct links are not measured. Redirects can include previews, repeats and shares; they are not downloads. The migration brings existing `link_clicks` into the trail without inferring historical attribution. Media rankings require recorded IDs.
+
+## Event taxonomy
 
 - `comment.received`
 - `comment.keyword_matched`
 - `dm.private_reply_sent` / `dm.private_reply_failed`
 - `dm.postback_received`
-- `dm.main_sent` / `dm.main_failed`
+- `dm.main_dm_sent` / `dm.main_dm_failed` (also accepts legacy `dm.main_sent` / `dm.main_failed`)
 - `dm.opening_dm_sent`
 - `queue.enqueued` / `queue.deduped` / `queue.retry_scheduled` / `queue.duplicate_ignored`
 - `webhook.unknown_event` / `webhook.processing_error`
