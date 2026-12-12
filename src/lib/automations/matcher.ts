@@ -29,6 +29,20 @@ function includesPhrase(haystack: string, needle: string): boolean {
   }
 }
 
+export function automationMatchesScope(automation: Pick<Automation, "triggerScope" | "postId">, mediaId: string | null | undefined): boolean {
+  if (automation.triggerScope === "all_posts") return true;
+  if (automation.triggerScope === "next_post") {
+    // "Next post" is a configuration mode: treat as active for any post until the
+    // first matched trigger is consumed (consumption handled elsewhere). For safety,
+    // only match when a post id is present.
+    return Boolean(mediaId);
+  }
+  // specific_post
+  if (!automation.postId) return false;
+  if (!mediaId) return false;
+  return automation.postId === mediaId;
+}
+
 export function matchAutomation(automation: Pick<Automation,
   "matchMode" | "keywords" | "keywordMatchType" | "caseInsensitive" | "excludeKeywords" | "ignoreCommentReplies" | "status"
 >, input: MatchInput): MatchResult {

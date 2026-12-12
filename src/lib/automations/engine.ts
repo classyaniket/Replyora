@@ -1,9 +1,9 @@
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { isSupabaseConfigured, env } from "@/lib/env";
-import { deliveryUrl } from "@/lib/analytics/links";
+import { deliveryUrl, renderDeliveryText } from "@/lib/analytics/links";
 import { logEvent } from "@/lib/analytics/log";
 import { enqueueSend } from "@/lib/queue/queue";
-import { matchAutomation, pickVariant, validateDriveOrHttpsUrl } from "@/lib/automations/matcher";
+import { automationMatchesScope, matchAutomation, pickVariant, validateDriveOrHttpsUrl } from "@/lib/automations/matcher";
 import { startPublishedFlow, resumeButton } from "@/lib/flows/runtime";
 import { windowEnd } from "@/lib/flows/window";
 import { sendAction } from "@/lib/flows/actions";
@@ -267,34 +267,6 @@ async function getConnectedAccountToken(igUserId: string): Promise<{ accessToken
   }
 }
 
-function automationMatchesScope(automation: Automation, mediaId: string | null | undefined): boolean {
-  if (automation.triggerScope === "all_posts") return true;
-  if (automation.triggerScope === "next_post") {
-    // "Next post" is a configuration mode: treat as active for any post until the
-    // first matched trigger is consumed (consumption handled elsewhere). For safety,
-    // only match when a post id is present.
-    return Boolean(mediaId);
-  }
-  // specific_post
-  if (!automation.postId) return false;
-  if (!mediaId) return false;
-  return automation.postId === mediaId;
-}
-
-function renderMainDmText(automation: Automation): string {
-  let text = automation.mainDmText || "";
-  const link = automation.mainDmLinkUrl?.trim() || "";
-  text = text.replaceAll("{resource_link}", link);
-  text = text.replaceAll("{link}", link);
-  // Basic cleanup: collapse excessive blank lines.
-  text = text.replace(/\n{3,}/g, "\n\n").trim();
-  // If link wasn't in the text but is configured, append it.
-  if (link && !text.includes(link)) {
-    text = text ? `${text}\n\n${link}` : link;
-  }
-  return text;
-}
-
 export async function processWebhookPayload(payload: unknown): Promise<{ ok: true; received: number; handled: number; deduped: number } | { ok: false; error: string }> {
   const events = normalizeWebhookPayload(payload);
   let handled = 0;
@@ -380,7 +352,7 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
 
     await logEvent({
       source: "instagram_webhook",
-      eventType: "comment.keyword_matched",
+      eventType: automation.matchMode === "any" ? "comment.any_matched" : "comment.keyword_matched",
       status: "ok",
       summary: `${match.reason}`,
       detail: `Automation: ${automation.name}`,
@@ -405,7 +377,8 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
     // Meta rule: one private reply per comment. We enforce via idempotency key.
     const privateReplyKey = `send:private_reply:${event.igUserId}:${event.commentId}:${automation.id}`;
     const openingText = pickVariant(automation.openingDmTextVariants, privateReplyKey) ?? automation.mainDmText ?? "Thanks for your comment!";
-    const mainText = renderMainDmText({ ...automation, mainDmLinkUrl: await deliveryUrl(automation.mainDmLinkUrl, automation.id) });
+    const mainText = renderDeliveryText(automation.mainDmText,
+      await deliveryUrl(automation.mainDmLinkUrl, automation.id), automation.mainDmLinkUrl);
 
     // Validate link if present.
     if (automation.mainDmLinkUrl) {
@@ -692,10 +665,8 @@ async function enqueueMainDmAfterPostback(params: {
   // confirmation step. We label this honestly in analytics (button tap / self-confirmed),
   // never as verified follow.
 
-  const mainText = renderMainDmText({
-    mainDmText: String((data as Record<string, unknown>).main_dm_text ?? ""),
-    mainDmLinkUrl: await deliveryUrl(data.main_dm_link_url, params.automationId),
-  } as Automation);
+  const mainText = renderDeliveryText(String(data.main_dm_text ?? ""),
+    await deliveryUrl(data.main_dm_link_url, params.automationId), data.main_dm_link_url);
 
   if (!mainText.trim()) {
     await logEvent({

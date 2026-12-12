@@ -31,3 +31,14 @@ export async function deliveryUrl(target: string | null | undefined, automation:
     .eq("url", target).order("created_at").limit(1).maybeSingle();
   return data ? redirectUrl(data.id, automation) ?? target : target;
 }
+
+// Replace an already-pasted library URL too; otherwise a tracked link would
+// be appended alongside the original and the first click would go uncounted.
+export function renderDeliveryText(template: string, link?: string | null, original?: string | null) {
+  const target = link?.trim() || "";
+  let text = template;
+  if (target && original && target !== original) text = text.replaceAll(original, () => target);
+  text = text.replace(/\{(link|resource_link)\}/g, () => target).replace(/\n{3,}/g, "\n\n").trim();
+  if (target && !text.includes(target)) return text ? `${text}\n\n${target}` : target;
+  return text;
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReport, metricsCsv, periodSchema, recentPeriod } from "../src/lib/analytics/metrics";
-import { attributedAutomation, redirectUrl } from "../src/lib/analytics/links";
+import { attributedAutomation, redirectUrl, renderDeliveryText } from "../src/lib/analytics/links";
 import { database, migrate } from "./database";
 
 const period = { from: "2024-03-01", to: "2024-03-03", automation: "" };
@@ -23,6 +23,16 @@ test("redirect attribution is bound to a resource and automation, never caller-s
   params.set("a", crypto.randomUUID());
   assert.equal(attributedAutomation("first", params, key), null);
   assert.equal(redirectUrl("first", automation, "http://example.org", key), null);
+});
+
+test("tracked links replace tokens or existing URLs without duplicating the destination", () => {
+  const url = "https://example.org/doc";
+  const tracked = redirectUrl("first", automation, "https://example.org", crypto.randomUUID())!;
+  for (const token of ["{resource_link}", "{link}", url]) {
+    assert.equal(renderDeliveryText(`Here: ${token}`, tracked, url), `Here: ${tracked}`);
+  }
+  assert.equal(renderDeliveryText("Here", tracked), `Here\n\n${tracked}`);
+  assert.equal(renderDeliveryText("No link: {link}", null), "No link:");
 });
 
 test("service-only aggregates across >1000 events, history, sparse days, filters and redirect backfill", async (t) => {
@@ -47,6 +57,7 @@ test("service-only aggregates across >1000 events, history, sparse days, filters
       ('system','dm.private_reply_sent','ok','','2024-03-04T00:00Z','${automation}','{}'),
       ('instagram_webhook','comment.keyword_matched','ok','','2024-03-01T02:00Z','${automation}','{"matchedKeyword":"test","mediaId":"123"}'),
       ('instagram_webhook','comment.keyword_matched','ok','','2024-03-01T03:00Z','${automation}','{"matchedKeyword":null}'),
+      ('instagram_webhook','comment.any_matched','ok','','2024-03-01T03:00Z','${automation}','{"mediaId":"123"}'),
       ('system','dm.opening_dm_sent','ok','','2024-03-01T03:00Z','${automation}','{}'),
       ('system','dm.main_dm_sent','ok','','2024-03-01T03:00Z','${automation}','{}'),
       ('system','dm.public_comment_reply_sent','ok','','2024-03-01T05:00Z','${automation}','{}'),
@@ -58,9 +69,9 @@ test("service-only aggregates across >1000 events, history, sparse days, filters
     return buildReport({ ...period, automation: id }, result.rows[0].report);
   }
   const all = await query("");
-  assert.equal(all.eventCount, 1113);
+  assert.equal(all.eventCount, 1114);
   assert.equal(all.totals.commentsReceived, 1103);
-  assert.equal(all.totals.automationsTriggered, 2);
+  assert.equal(all.totals.automationsTriggered, 3);
   assert.equal(all.totals.keywordMatches, 1);
   assert.equal(all.totals.linkClicks, 2);
   assert.equal(all.previous.privateRepliesSent, 1);
@@ -74,10 +85,12 @@ test("service-only aggregates across >1000 events, history, sparse days, filters
   assert.equal(all.totals.rateLimitedEvents, 1);
   assert.equal(all.breakdowns.find((b) => b.kind === "error")?.label, "auth");
   assert.equal(all.breakdowns.find((b) => b.kind === "media")?.label, "123");
+  assert.equal(all.breakdowns.find((b) => b.kind === "media")?.n, 2);
+  assert.equal(all.breakdowns.find((b) => b.kind === "hour")?.n, 2);
   assert.equal(all.performance[0].dmsSent, 2);
   const selected = await query(automation);
   assert.equal(selected.totals.linkClicks, 1);
-  assert.equal(selected.eventCount, 9);
+  assert.equal(selected.eventCount, 10);
   const csv = metricsCsv(selected.daily, true).split("\r\n");
   assert.equal(csv.length, 4);
   assert.ok(!csv[0].includes("comments_received"));

@@ -2,14 +2,15 @@
 
 import { useState } from "react";
 import { FlaskConical } from "lucide-react";
-import { matchAutomation } from "@/lib/automations/matcher";
+import { automationMatchesScope, matchAutomation } from "@/lib/automations/matcher";
 import { entryNode, matchingConditions, nextNode, planStep, type FlowGraph } from "@/lib/flows/graph";
 import type { TriggerRule } from "@/lib/flows/starter";
 
-function trace(graph: FlowGraph, rule: TriggerRule, text: string, taps: number) {
+function trace(graph: FlowGraph, rule: TriggerRule, text: string, mediaId: string, taps: number) {
+  if (!automationMatchesScope(rule, mediaId)) return ["Use a media ID matching the post scope."];
   const match = matchAutomation({ ...rule, status: "active" }, { text });
   if (!match.matched) return [match.reason];
-  const hits = matchingConditions(graph, { text, mediaId: rule.postId, matchedKeyword: match.matchedKeyword });
+  const hits = matchingConditions(graph, { text, mediaId, matchedKeyword: match.matchedKeyword });
   const steps = [match.reason];
   let current = entryNode(graph);
   let interacted = false;
@@ -34,7 +35,7 @@ export function PathTest({ graph, trigger }: { graph: FlowGraph | null; trigger:
   const [text, setText] = useState("");
   const [mediaId, setMediaId] = useState(trigger.postId ?? "");
   const [taps, setTaps] = useState(0);
-  const steps = graph && text.trim() ? trace(graph, { ...trigger, postId: mediaId.trim() }, text, taps) : [];
+  const steps = graph && text.trim() ? trace(graph, trigger, text, mediaId.trim(), taps) : [];
   return (
     <details className="card card-pad text-sm">
       <summary className="cursor-pointer font-semibold"><FlaskConical size={16} className="mx-2 inline text-brand-600" /> Test path without sending</summary>

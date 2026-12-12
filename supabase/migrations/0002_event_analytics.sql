@@ -34,7 +34,7 @@ select created_at, (created_at at time zone 'UTC')::date as day, automation_id, 
             when event_type = 'comment.keyword_matched' and nullif(meta->>'matchedKeyword','') is null then 'comment.any_matched'
             else event_type end as metric,
        case when event_type = 'comment.keyword_matched' then nullif(meta->>'matchedKeyword', '') end as keyword,
-       case when event_type = 'comment.keyword_matched' then nullif(meta->>'mediaId', '') end as media,
+       case when event_type in ('comment.keyword_matched','comment.any_matched') then nullif(meta->>'mediaId', '') end as media,
        case when event_type = 'link.redirect_clicked' then meta->>'resourceId' end as resource,
        coalesce(meta->>'category', substring(summary from '^Message failed \(([a-z_]+)\)'),
                 substring(summary from '^Send failed; retry scheduled \(([a-z_]+)\)')) as category
@@ -88,7 +88,7 @@ begin
     union all select 'resource', coalesce(r.label,'Removed resource'), count(*) from current_events e
       left join resource_links r on r.id::text = e.resource where e.resource is not null group by e.resource, r.label
     union all select 'hour', to_char(created_at at time zone 'UTC', 'HH24'), count(*) from current_events
-      where event_type = 'comment.keyword_matched' group by 2
+      where event_type in ('comment.keyword_matched','comment.any_matched') group by 2
     union all select 'error', coalesce(category, event_type), count(*) from current_events
       where status = 'error' and metric <> 'send.test_blocked' group by 2
     union all select 'type', event_type, count(*) from current_events group by event_type

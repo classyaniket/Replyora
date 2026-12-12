@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { requireSupabaseAdmin } from "@/lib/supabase/admin";
-import { redirectUrl } from "@/lib/analytics/links";
+import { redirectUrl, renderDeliveryText } from "@/lib/analytics/links";
 import { isHttpsUrl } from "@/lib/utils";
 import { actionAllowed } from "./actions";
 import { graphErrors, graphSchema, type FlowGraph, type FlowNodeData, type Gate } from "./graph";
@@ -25,7 +25,7 @@ export function messageText(node: FlowNodeData, automationId: string) {
   if (!node.resourceId) return text;
   const link = redirectUrl(node.resourceId, automationId);
   if (!link) return null;
-  return /\{(link|resource_link)\}/.test(text) ? text.replace(/\{(link|resource_link)\}/g, link) : `${text}\n\n${link}`;
+  return renderDeliveryText(text, link);
 }
 
 export async function publishingError(graph: FlowGraph, automationId: string, gate: Gate) {
