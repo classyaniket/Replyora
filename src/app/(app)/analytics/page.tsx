@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { Download, BarChart3 } from "lucide-react";
+import { Download, BarChart3, Sparkles } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PeriodPicker } from "@/components/analytics/period-picker";
 import { AutomationTable, Breakdowns, Performance } from "@/components/analytics/performance";
 import { EventLog } from "@/components/analytics/event-log";
-import { metricsCsv, periodFromParams } from "@/lib/analytics/metrics";
+import { metricsCsv, periodFromParams, periodQuery } from "@/lib/analytics/metrics";
 import { readReport } from "@/lib/analytics/report";
 import { getSession } from "@/lib/auth/session";
 import { isSupabaseConfigured } from "@/lib/env";
@@ -24,10 +24,13 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Re
         title="Performance & event log"
         description="Sent means the API accepted a request, not that someone read it. Redirects count requests to tracked resource links, not downloads."
         actions={report && period ? (
+          <div className="flex flex-wrap gap-2">
+          <Link href={`/assistant?${periodQuery(period)}`} className="btn-primary btn-sm"><Sparkles size={14} /> Ask AI</Link>
           <a href={`data:text/csv;charset=utf-8,${encodeURIComponent(metricsCsv(report.daily, !!period.automation))}`}
-            download={`replyora-${period.automation || "all"}-${period.from}-${period.to}.csv`} className="btn-secondary">
+            download={`replyora-${period.automation || "all"}-${period.from}-${period.to}.csv`} className="btn-secondary btn-sm">
             <Download size={16} /> Export daily CSV
           </a>
+          </div>
         ) : null}
       />
       {!ready ? (

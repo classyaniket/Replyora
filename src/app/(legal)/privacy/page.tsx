@@ -8,7 +8,7 @@ export default function PrivacyPage() {
       <header>
         <p className="text-sm font-medium text-brand-600">Legal</p>
         <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-[var(--fg)] sm:text-4xl">Privacy Policy</h1>
-        <p className="mt-3 text-sm text-[var(--fg-muted)]">Last updated: 11 December 2026</p>
+        <p className="mt-3 text-sm text-[var(--fg-muted)]">Last updated: 12 December 2026</p>
         <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-200">
           This is a draft policy for a private, single-owner application. It is provided for transparency and should be reviewed by a qualified legal professional before public production use.
         </div>
@@ -50,6 +50,7 @@ export default function PrivacyPage() {
           <li><strong>Meta (Instagram/Graph APIs):</strong> provides the platform APIs and webhooks.</li>
           <li><strong>Supabase:</strong> database and storage (if configured by the owner).</li>
           <li><strong>Vercel (or chosen host):</strong> application hosting and serverless/runtime logs.</li>
+          <li><strong>Optional AI provider:</strong> only when enabled and asked by the owner, receives the owner’s questions, automation names, rule metadata, matched keyword labels and aggregated statistics. Replyora does not include message content, raw events or contact identifiers from its database in those requests.</li>
           <li><strong>Google Drive / external link destinations:</strong> only when the owner chooses to share links; those services have their own policies.</li>
         </ul>
         <p>We do not sell personal data. We share data only with service providers necessary to operate the app, or when required by law.</p>

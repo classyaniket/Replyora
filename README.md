@@ -60,6 +60,14 @@ See [`.env.example`](./.env.example) for the full list (names and purpose only).
 3. Confirm RLS is enabled (the migration enables it).
 4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in your environment.
 
+## Analytics and optional AI Assistant
+
+Analytics uses UTC event dates, not the old `analytics_daily` table. Select up to 366 days and an optional automation. The comparison period is the preceding equal number of days. See [metric definitions and attribution](docs/ARCHITECTURE.md#reporting). For tracked delivery, use a resource library URL in the automation’s link field and set `NEXT_PUBLIC_APP_URL` to your HTTPS origin.
+
+**AI is optional, read-only and off until configured.** Set `AI_CHAT_URL` to the full trusted HTTPS Chat Completions endpoint (no query string, no redirects), `AI_MODEL` to that provider’s model ID, and `AI_API_KEY` to its bearer key. The endpoint must accept `model`, `messages` and `max_tokens` and return plain text in `choices[0].message.content`. Review costs, retention and applicable data terms before enabling. These are server-only environment variables; never paste secrets into the chat.
+
+Use **Ask AI** on Analytics or **AI Assistant** in the menu. Each owner question re-reads the report and live queue. The provider receives only the question and up to three prior questions, selected/prior totals, current job counts, up to 15 automation summaries (names, status, scope, match mode, counts), 14 recent active days and top keyword labels, hours and error categories. Filter to a single rule to inspect one outside that list. No raw events, contact IDs, message bodies, resource URLs or database credentials are queried for the prompt. No model-generated SQL, tools or write access. The server binds inline references to actual values and rejects unknown references/unbound digits; verify generated interpretation against the source values. Chat is not saved by Replyora.
+
 ## Meta / Instagram setup (official)
 
 See [`docs/META_SETUP.md`](./docs/META_SETUP.md) for the step-by-step checklist and the feasibility/permission notes. Key points:
