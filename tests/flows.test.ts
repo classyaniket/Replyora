@@ -31,8 +31,10 @@ test("graph evaluator follows actual branches; commands stop at waits, sends and
   const hits = matchingConditions(parsed, { text: "Please!" });
   const yes = planStep(parsed, "trigger", hits, false);
   assert.ok(yes.type === "queue" && yes.kind === "opening_dm" && yes.after === "waiting" && yes.next.id === "tap");
+  assert.deepEqual(yes.branches, [{ label: "check", pass: true }]);
   const no = planStep(parsed, "trigger", matchingConditions(parsed, { text: "Different" }), false);
   assert.ok(no.type === "queue" && no.kind === "flow_action" && no.after === "completed");
+  assert.deepEqual(no.branches, [{ label: "check", pass: false }]);
   assert.throws(() => planStep(parsed, "tap", hits, false));
   const main = planStep(parsed, "main", hits, true);
   assert.ok(main.type === "queue" && main.kind === "main_dm" && main.after === "ready");

@@ -578,7 +578,7 @@ export function AutomationEditor({
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="section-title">Follow-up (optional)</h2>
-                <p className="mt-1 text-sm text-[var(--fg-muted)]">Send one follow-up after an eligible interaction. Must respect Meta messaging windows and policy.</p>
+                <p className="mt-1 text-sm text-[var(--fg-muted)]">Pre-fill a delay and follow-up for a new flow with a quick reply. Only a published flow schedules follow-ups. Edit existing flows in Flow Builder.</p>
               </div>
               <label className="inline-flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={form.followUpEnabled} onChange={(e) => set("followUpEnabled", e.target.checked)} />

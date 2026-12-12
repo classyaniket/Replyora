@@ -31,7 +31,7 @@ export async function getAutomation(id: string): Promise<{ source: DataSource; i
   const db = getSupabaseAdmin();
   if (!db) return { source: "unavailable", item: null };
   const { data, error } = await db.from("automations_with_activity").select("*").eq("id", id).maybeSingle();
-  if (error) return { source: "database", item: null };
+  if (error) return { source: "unavailable", item: null };
   return { source: "database", item: data ? mapAutomationRow(data) : null };
 }
 
@@ -51,7 +51,7 @@ export async function getContact(id: string): Promise<{ source: DataSource; item
   const db = getSupabaseAdmin();
   if (!db) return { source: "unavailable", item: null };
   const { data, error } = await db.from("contacts").select("*").eq("id", id).maybeSingle();
-  if (error) return { source: "database", item: null };
+  if (error) return { source: "unavailable", item: null };
   return { source: "database", item: data ? mapContactRow(data) : null };
 }
 

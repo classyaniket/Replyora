@@ -153,17 +153,19 @@ export function matchingConditions(graph: FlowGraph, input: MatchFacts): string[
 /** Advance through pure nodes only. A queued side effect never advances on enqueue or retry. */
 export function planStep(graph: FlowGraph, cursor: string, hits: string[], interacted: boolean) {
   let node = graph.nodes.find((n) => n.id === cursor);
+  const branches: { label: string; pass: boolean }[] = [];
   for (let i = 0; node && i < graph.nodes.length; i++) {
     const { data, id } = node;
     switch (data.kind) {
       case "trigger": node = nextNode(graph, id); break;
       case "condition": {
         const pass = data.predicate === "interacted" ? interacted : hits.includes(id);
+        branches.push({ label: data.label, pass });
         node = nextNode(graph, id, pass ? "yes" : "no");
         break;
       }
-      case "end": return { type: "end", node } as const;
-      case "delay": return { type: "delay", node, next: nextNode(graph, id), minutes: data.minutes! } as const;
+      case "end": return { type: "end", node, branches } as const;
+      case "delay": return { type: "delay", node, branches, next: nextNode(graph, id), minutes: data.minutes! } as const;
       case "message":
       case "action": {
         const next = nextNode(graph, id);
@@ -171,7 +173,7 @@ export function planStep(graph: FlowGraph, cursor: string, hits: string[], inter
         const kind = data.kind === "action" ? "flow_action" : data.channel === "public" ? "public_comment_reply"
           : data.channel === "follow_up" ? "follow_up_dm" : interacted ? "main_dm" : button ? "opening_dm" : "private_reply";
         const after = button ? "waiting" : next.data.kind === "end" ? "completed" : "ready";
-        return { type: "queue", node, next, kind, after } as const;
+        return { type: "queue", node, next, kind, after, branches } as const;
       }
       case "button": throw new Error("A button must be resumed by an interaction.");
     }
