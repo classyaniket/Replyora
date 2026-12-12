@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/env";
+import { attributedAutomation } from "@/lib/analytics/links";
 import { isHttpsUrl } from "@/lib/utils";
 
 export const runtime = "nodejs";
@@ -36,22 +37,20 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
   // Log the click. Best-effort; do not block redirect on logging failure.
   try {
-    await db.from("link_clicks").insert({
+    const click = {
       resource_link_id: id,
       target_url: target,
       user_agent: (req.headers.get("user-agent") ?? "").slice(0, 300),
       referrer: (req.headers.get("referer") ?? "").slice(0, 500),
       ip_hash: null, // do not store raw IP
-    });
-    // Increment counter (best-effort).
-    try {
-      await db.rpc("increment_resource_clicks", { link_id: id });
-    } catch {
-      // fallback: ignore if RPC not present
-    }
+    };
+    const automation = attributedAutomation(id, req.nextUrl.searchParams);
+    // The insert, event and counter are atomic. A deleted automation loses attribution only.
+    const { error } = await db.from("link_clicks").insert({ ...click, automation_id: automation });
+    if (automation && error?.code === "23503") await db.from("link_clicks").insert(click);
   } catch {
     // ignore
   }
 
-  return NextResponse.redirect(target, { status: 302 });
+  return NextResponse.redirect(target, { status: 302, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }

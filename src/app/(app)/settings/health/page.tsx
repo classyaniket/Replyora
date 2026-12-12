@@ -19,8 +19,8 @@ export default async function HealthPage() {
 
   let dbOk = false;
   let dbDetail = "Supabase not configured.";
-  let queueDepth = 0;
-  let deadLetterCount = 0;
+  let queueDepth: number | null = null;
+  let deadLetterCount: number | null = null;
   let lastWebhookAt: string | null = null;
   let lastSuccessfulSendAt: string | null = null;
   let account: Record<string, unknown> | null = null;
@@ -39,9 +39,9 @@ export default async function HealthPage() {
       }
 
       const q = await db.from("send_queue").select("id", { count: "exact", head: true }).in("status", ["queued", "retry", "processing"]);
-      queueDepth = q.count ?? 0;
+      queueDepth = q.count;
       const dl = await db.from("send_queue").select("id", { count: "exact", head: true }).in("status", ["dead_letter", "failed"]);
-      deadLetterCount = dl.count ?? 0;
+      deadLetterCount = dl.count;
 
       const lastWh = await db.from("processed_webhook_events").select("created_at").order("created_at", { ascending: false }).limit(1).maybeSingle();
       lastWebhookAt = (lastWh.data?.created_at as string | undefined) ?? null;
@@ -83,13 +83,13 @@ export default async function HealthPage() {
         </div>
         <div className="card card-pad">
           <p className="text-sm font-medium text-[var(--fg-muted)]">Queue depth</p>
-          <p className="mt-2 text-lg font-semibold text-[var(--fg)]">{queueDepth}</p>
+          <p className="mt-2 text-lg font-semibold text-[var(--fg)]">{queueDepth ?? "—"}</p>
           <p className="mt-1 text-xs text-[var(--fg-subtle)]">Queued / retry / processing</p>
         </div>
         <div className="card card-pad">
           <p className="text-sm font-medium text-[var(--fg-muted)]">Dead letters</p>
-          <p className={`mt-2 text-lg font-semibold ${deadLetterCount > 0 ? "text-red-600 dark:text-red-400" : "text-[var(--fg)]"}`}>{deadLetterCount}</p>
-          <p className="mt-1 text-xs text-[var(--fg-subtle)]">Failed / dead-letter messages</p>
+          <p className={`mt-2 text-lg font-semibold ${deadLetterCount ? "text-red-600 dark:text-red-400" : "text-[var(--fg)]"}`}>{deadLetterCount ?? "—"}</p>
+          <p className="mt-1 text-xs text-[var(--fg-subtle)]">Failed / dead-letter jobs</p>
         </div>
         <div className="card card-pad">
           <p className="text-sm font-medium text-[var(--fg-muted)]">Last webhook</p>
@@ -161,7 +161,7 @@ export default async function HealthPage() {
           </div>
           <div className="rounded-xl border bg-[var(--bg-muted)]/30 p-4">
             <p className="font-medium text-[var(--fg)]">Queue processing endpoint</p>
-            <p className="mt-1 text-xs leading-5">For more reliable draining, call <code className="rounded bg-[var(--bg-muted)] px-1 py-0.5">POST /api/queue/process</code> with <code className="rounded bg-[var(--bg-muted)] px-1 py-0.5">Authorization: Bearer $CRON_SECRET</code> from a trusted scheduler.</p>
+            <p className="mt-1 text-xs leading-5">To resume delayed flows and retries, regularly call <code className="rounded bg-[var(--bg-muted)] px-1 py-0.5">POST /api/queue/process</code> with <code className="rounded bg-[var(--bg-muted)] px-1 py-0.5">Authorization: Bearer $CRON_SECRET</code> from a trusted scheduler.</p>
           </div>
         </div>
       </div>

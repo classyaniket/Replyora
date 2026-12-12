@@ -35,6 +35,10 @@ export const env = {
     forceTestMode: read("REPLYORA_FORCE_TEST_MODE") === "true",
     maxSendsPerMinute: Number(read("MAX_SENDS_PER_MINUTE") ?? "20"),
     logLevel: read("LOG_LEVEL") ?? "info",
+    flowActions: read("FLOW_ACTIONS"),
+    aiChatUrl: read("AI_CHAT_URL"),
+    aiApiKey: read("AI_API_KEY"),
+    aiModel: read("AI_MODEL"),
   },
 };
 

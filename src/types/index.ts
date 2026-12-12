@@ -8,6 +8,7 @@ export type KeywordMatchType = "contains" | "exact";
 
 export type SendStatus =
   | "queued"
+  | "retry"
   | "processing"
   | "sent"
   | "failed"
@@ -27,7 +28,8 @@ export type MessageKind =
   | "opening_dm"
   | "postback_response"
   | "main_dm"
-  | "follow_up_dm";
+  | "follow_up_dm"
+  | "flow_action";
 
 export interface Automation {
   id: string;
@@ -150,6 +152,7 @@ export interface HealthStatus {
 export interface DailyMetric {
   date: string; // YYYY-MM-DD
   commentsReceived: number;
+  dmsReceived: number;
   keywordMatches: number;
   automationsTriggered: number;
   privateRepliesSent: number;
@@ -160,10 +163,21 @@ export interface DailyMetric {
   mainDmsFailed: number;
   followUpsScheduled: number;
   followUpsSent: number;
+  followUpsFailed: number;
   followUpsCancelled: number;
   linkClicks: number;
   duplicateEventsIgnored: number;
   rateLimitedEvents: number;
+  dmsSent: number;
+  dmsFailed: number;
+  publicRepliesSent: number;
+  publicRepliesFailed: number;
+  retries: number;
+  testBlocked: number;
+  flowsStarted: number;
+  flowsCompleted: number;
+  flowsFailed: number;
+  flowsCancelled: number;
 }
 
 export interface FaqItem {

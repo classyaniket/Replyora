@@ -14,7 +14,7 @@ export default async function InboxPage() {
 
   // Build a simple "conversation-like" view from recent DM/comment events.
   const conversationEvents = events.filter((e) =>
-    ["dm.received", "dm.postback_received", "dm.private_reply_sent", "dm.main_sent", "dm.opening_dm_sent", "comment.keyword_matched", "comment.received"].includes(e.eventType)
+    ["dm.received", "dm.postback_received", "dm.private_reply_sent", "dm.main_sent", "dm.main_dm_sent", "dm.follow_up_dm_sent", "dm.opening_dm_sent", "comment.keyword_matched", "comment.any_matched", "comment.received"].includes(e.eventType)
   );
 
   return (

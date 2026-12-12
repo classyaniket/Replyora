@@ -1,5 +1,6 @@
 import { lookup } from "dns/promises";
 import { isIP } from "net";
+import { request } from "node:https";
 
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
@@ -30,15 +31,11 @@ function isPrivateIpv4(ip: string): boolean {
 }
 
 function isPrivateIpv6(ip: string): boolean {
-  const normalized = ip.toLowerCase();
-  if (normalized === "::" || normalized === "::1") return true; // unspecified/loopback
-  if (normalized.startsWith("fe80:")) return true; // link-local
-  if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // unique local fc00::/7
-  if (normalized.startsWith("ff")) return true; // multicast
-  // IPv4-mapped ::ffff:x.x.x.x
-  const v4Mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (v4Mapped) return isPrivateIpv4(v4Mapped[1]);
-  return false;
+  // Only global unicast. Exclude IPv4-compatible/translated and transition
+  // ranges, documentation blocks, link-local, unique-local and scoped literals.
+  const [first, second] = ip.split(":").map((part) => parseInt(part || "0", 16));
+  return ip.includes("%") || first < 0x2000 || first > 0x3fff || first === 0x2002 ||
+    (first === 0x2001 && (second < 0x200 || second === 0xdb8));
 }
 
 export function isPrivateIp(ip: string): boolean {
@@ -77,7 +74,7 @@ export async function validateOutboundUrl(
     return { ok: false, reason: "URLs with embedded credentials are not allowed." };
   }
 
-  const hostname = url.hostname.toLowerCase();
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!hostname) return { ok: false, reason: "URL hostname is missing." };
   if (BLOCKED_HOSTNAMES.has(hostname) || hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal")) {
     return { ok: false, reason: "This hostname is not allowed." };
@@ -90,8 +87,12 @@ export async function validateOutboundUrl(
   }
 
   // Resolve DNS. If any address is private, block.
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const results = await lookup(hostname, { all: true, verbatim: true });
+    const results = await Promise.race([
+      lookup(hostname, { all: true, verbatim: true }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("DNS timeout")), opts?.timeoutMs ?? 3000); }),
+    ]);
     if (!results.length) return { ok: false, reason: "Hostname did not resolve." };
     for (const r of results) {
       if (isPrivateIp(r.address)) {
@@ -101,6 +102,8 @@ export async function validateOutboundUrl(
     return { ok: true, url, addresses: results.map((r) => r.address) };
   } catch {
     return { ok: false, reason: "DNS resolution failed for hostname." };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -115,42 +118,44 @@ export async function safeFetchJson(params: {
   const check = await validateOutboundUrl(params.url);
   if (!check.ok) throw new Error(`Blocked outbound URL: ${check.reason}`);
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 8000);
-  try {
-    const res = await fetch(check.url.toString(), {
+  // Pin the validated DNS answer on the actual socket. Keep the original
+  // hostname for TLS and Host, never follow redirects, and bound bytes as read.
+  const address = check.addresses[0];
+  const family = isIP(address);
+  const maxBytes = params.maxBytes ?? 256 * 1024;
+  return new Promise((resolve, reject) => {
+    const req = request(check.url, {
       method: params.method ?? "POST",
+      agent: false,
+      family,
+      lookup: (_host, _opts, callback) => callback(null, address, family),
+      signal: AbortSignal.timeout(params.timeoutMs ?? 8000),
       headers: {
-        "Accept": "application/json",
+        Accept: "application/json",
         ...(params.body !== undefined ? { "Content-Type": "application/json" } : {}),
-        ...(params.headers ?? {}),
+        ...params.headers,
       },
-      body: params.body !== undefined ? JSON.stringify(params.body) : undefined,
-      redirect: "manual", // do not follow redirects automatically (redirects can bypass checks)
-      signal: controller.signal,
-      cache: "no-store",
-    });
-
-    // Block redirects to avoid SSRF via redirect.
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get("location");
-      if (loc) {
-        const redir = await validateOutboundUrl(new URL(loc, check.url).toString());
-        if (!redir.ok) throw new Error(`Blocked redirect: ${redir.reason}`);
+    }, (res) => {
+      const status = res.statusCode ?? 0;
+      res.on("error", reject);
+      if (status >= 300 && status < 400) {
+        res.destroy(new Error("Redirects are blocked."));
+        return;
       }
-      throw new Error("Redirect responses are not allowed for outbound webhook actions.");
-    }
-
-    const maxBytes = params.maxBytes ?? 256 * 1024;
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > maxBytes) {
-      throw new Error(`Response too large (${buf.byteLength} bytes).`);
-    }
-    const text = Buffer.from(buf).toString("utf8");
-    let json: unknown = null;
-    try { json = text ? JSON.parse(text) : null; } catch { json = { _text: text.slice(0, 2000) }; }
-    return { status: res.status, json };
-  } finally {
-    clearTimeout(timeout);
-  }
+      let bytes = 0;
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > maxBytes) res.destroy(new Error("Response too large."));
+        else chunks.push(chunk);
+      });
+      res.on("end", () => {
+        let json: unknown = null;
+        try { json = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { /* empty or non-JSON response */ }
+        resolve({ status, json });
+      });
+    });
+    req.on("error", reject);
+    req.end(params.body !== undefined ? JSON.stringify(params.body) : undefined);
+  });
 }

@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { ActivityChart } from "@/components/dashboard/activity-chart";
 import { listAutomations, listDailyMetrics, listEvents } from "@/lib/data";
 import { isSupabaseConfigured, isMetaConfigured, isOwnerAuthConfigured, isTokenEncryptionConfigured, getMetaOAuthRedirectUri, getWebhookCallbackUrl } from "@/lib/env";
-import { formatDateTime, percent } from "@/lib/utils";
+import { formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -21,15 +21,16 @@ export default async function DashboardPage() {
   const automations = automationsRes.items;
   const metrics = metricsRes.items;
   const events = eventsRes.items;
-  const source = automationsRes.source;
+  const unavailable = [automationsRes, metricsRes, eventsRes].find((res) => res.source === "unavailable");
+  const hasMetrics = metricsRes.source === "database";
 
   const activeAutomations = automations.filter((a) => a.status === "active").length;
   const totals = metrics.reduce(
     (acc, d) => {
       acc.comments += d.commentsReceived;
       acc.triggered += d.automationsTriggered;
-      acc.sent += d.privateRepliesSent + d.mainDmsSent;
-      acc.failed += d.privateRepliesFailed + d.mainDmsFailed;
+      acc.sent += d.dmsSent;
+      acc.failed += d.dmsFailed;
       acc.taps += d.buttonTaps;
       acc.clicks += d.linkClicks;
       return acc;
@@ -59,34 +60,34 @@ export default async function DashboardPage() {
         }
       />
 
-      <DataSourceBanner source={source} notice={automationsRes.notice} />
+      {unavailable && <DataSourceBanner source={unavailable.source} notice={unavailable.notice} />}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Active automations"
-          value={activeAutomations}
-          change={`${automations.length} total automations`}
+          value={automationsRes.source === "database" ? activeAutomations : "—"}
+          change={automationsRes.source !== "database" ? undefined : `${automations.length} total automations`}
           icon={<Zap size={18} />}
           tone="brand"
         />
         <StatCard
           label="Comments received (14d)"
-          value={totals.comments}
-          change={`${totals.triggered} automations triggered`}
+          value={hasMetrics ? totals.comments : "—"}
+          change={!hasMetrics ? undefined : `${totals.triggered} automations triggered`}
           icon={<MessageSquare size={18} />}
           tone="default"
         />
         <StatCard
           label="DMs sent (14d)"
-          value={totals.sent}
-          change={totals.failed > 0 ? `${totals.failed} failed` : "No failures recorded"}
+          value={hasMetrics ? totals.sent : "—"}
+          change={!hasMetrics ? undefined : totals.failed > 0 ? `${totals.failed} failed` : "No failures recorded"}
           icon={<CheckCircle2 size={18} />}
           tone={totals.failed > 0 ? "warning" : "success"}
         />
         <StatCard
           label="Button taps (14d)"
-          value={totals.taps}
-          change={totals.triggered > 0 ? `${percent(totals.taps, totals.triggered)}% of triggers` : "No triggers yet"}
+          value={hasMetrics ? totals.taps : "—"}
+          change={hasMetrics ? `${totals.clicks} resource redirects` : undefined}
           icon={<MousePointerClick size={18} />}
           tone="brand"
         />
@@ -97,7 +98,7 @@ export default async function DashboardPage() {
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 className="section-title">Activity</h2>
-              <p className="mt-1 text-sm text-[var(--fg-muted)]">Triggers and confirmed private replies over the last 14 days.</p>
+              <p className="mt-1 text-sm text-[var(--fg-muted)]">Triggers and API-accepted private replies over the last 14 days.</p>
             </div>
             <div className="flex items-center gap-3 text-xs text-[var(--fg-muted)]">
               <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#6a5cff]" />Triggered</span>

@@ -29,7 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const authConfigured = isOwnerAuthConfigured();
   const session = await getSession();
 
-  if (authConfigured && !session) {
+  if ((authConfigured || isSupabaseConfigured()) && !session) {
     redirect("/login");
   }
 
