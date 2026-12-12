@@ -118,7 +118,7 @@ export async function processQueueBatch(limit = 10): Promise<ProcessQueueResult 
         automationId: (row.automation_id as string | null) ?? null,
         contactLabel: (row.contact_label as string | null) ?? null,
         idempotencyKey: (row.idempotency_key as string | null) ?? null,
-        meta: { queueId: id, nextRunAt, attempt: nextAttempt },
+        meta: { queueId: id, nextRunAt, attempt: nextAttempt, category: result.category },
       });
       retried++;
     } else {
@@ -143,7 +143,7 @@ export async function processQueueBatch(limit = 10): Promise<ProcessQueueResult 
         automationId: (row.automation_id as string | null) ?? null,
         contactLabel: (row.contact_label as string | null) ?? null,
         idempotencyKey: (row.idempotency_key as string | null) ?? null,
-        meta: { queueId: id, terminalStatus },
+        meta: { queueId: id, terminalStatus, category: result.category },
       });
       failed++;
     }

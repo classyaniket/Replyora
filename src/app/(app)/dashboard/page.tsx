@@ -21,15 +21,16 @@ export default async function DashboardPage() {
   const automations = automationsRes.items;
   const metrics = metricsRes.items;
   const events = eventsRes.items;
-  const source = automationsRes.source;
+  const unavailable = [automationsRes, metricsRes, eventsRes].find((res) => res.source === "unavailable");
+  const hasMetrics = metricsRes.source === "database";
 
   const activeAutomations = automations.filter((a) => a.status === "active").length;
   const totals = metrics.reduce(
     (acc, d) => {
       acc.comments += d.commentsReceived;
       acc.triggered += d.automationsTriggered;
-      acc.sent += d.privateRepliesSent + d.mainDmsSent;
-      acc.failed += d.privateRepliesFailed + d.mainDmsFailed;
+      acc.sent += d.dmsSent;
+      acc.failed += d.dmsFailed;
       acc.taps += d.buttonTaps;
       acc.clicks += d.linkClicks;
       return acc;
@@ -59,34 +60,34 @@ export default async function DashboardPage() {
         }
       />
 
-      <DataSourceBanner source={source} notice={automationsRes.notice} />
+      {unavailable && <DataSourceBanner source={unavailable.source} notice={unavailable.notice} />}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Active automations"
-          value={activeAutomations}
-          change={`${automations.length} total automations`}
+          value={automationsRes.source === "database" ? activeAutomations : "—"}
+          change={automationsRes.source !== "database" ? undefined : `${automations.length} total automations`}
           icon={<Zap size={18} />}
           tone="brand"
         />
         <StatCard
           label="Comments received (14d)"
-          value={totals.comments}
-          change={`${totals.triggered} automations triggered`}
+          value={hasMetrics ? totals.comments : "—"}
+          change={!hasMetrics ? undefined : `${totals.triggered} automations triggered`}
           icon={<MessageSquare size={18} />}
           tone="default"
         />
         <StatCard
           label="DMs sent (14d)"
-          value={totals.sent}
-          change={totals.failed > 0 ? `${totals.failed} failed` : "No failures recorded"}
+          value={hasMetrics ? totals.sent : "—"}
+          change={!hasMetrics ? undefined : totals.failed > 0 ? `${totals.failed} failed` : "No failures recorded"}
           icon={<CheckCircle2 size={18} />}
           tone={totals.failed > 0 ? "warning" : "success"}
         />
         <StatCard
           label="Button taps (14d)"
-          value={totals.taps}
-          change={totals.triggered > 0 ? `${percent(totals.taps, totals.triggered)}% of triggers` : "No triggers yet"}
+          value={hasMetrics ? totals.taps : "—"}
+          change={!hasMetrics ? undefined : totals.triggered > 0 ? `${percent(totals.taps, totals.triggered)}% of triggers` : "No triggers yet"}
           icon={<MousePointerClick size={18} />}
           tone="brand"
         />

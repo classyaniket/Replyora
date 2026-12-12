@@ -11,23 +11,19 @@ export const dynamic = "force-dynamic";
 export default async function ResourcesPage() {
   const res = await listResources();
   const items = res.items;
-  const isDemo = res.source === "demo";
+  const readOnly = res.source === "unavailable";
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="Resources"
         title="Resource library"
-        description="Store the Drive links and URLs your automations send. Replyora delivers the link — your file stays in Google Drive or your chosen storage."
+        description="Store the Drive links and URLs your automations send. Use the exact saved URL in an automation’s link field for redirect tracking. Requires an HTTPS app URL. Direct visits are not counted."
       />
 
       <DataSourceBanner source={res.source} notice={res.notice} />
 
-      <AddResourceForm disabled={isDemo} />
-
-      {isDemo && (
-        <p className="text-xs text-[var(--fg-subtle)]">Sample resources are shown below. Connect Supabase to add your real links.</p>
-      )}
+      <AddResourceForm disabled={readOnly} />
 
       {items.length === 0 ? (
         <EmptyState

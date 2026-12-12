@@ -107,7 +107,7 @@ export function AutomationEditor({
   mode: EditorMode;
   automationId?: string;
   initial?: Automation | null;
-  source: "demo" | "database";
+  source: "unavailable" | "database";
 }) {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(toFormState(initial));
@@ -117,7 +117,7 @@ export function AutomationEditor({
   const [notice, setNotice] = useState<string | null>(null);
   const [testComment, setTestComment] = useState("GUIDE please!");
 
-  const isDemo = source === "demo";
+  const readOnly = source === "unavailable";
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -129,24 +129,14 @@ export function AutomationEditor({
   }, [form.mainDmLinkUrl]);
 
   const matcherPreview = useMemo(() => {
-    const fake: Automation = {
-      id: "preview",
-      ...form,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      lastTriggeredAt: null,
-      stats: { triggered: 0, keywordMatches: 0, dmsSent: 0, dmsFailed: 0, buttonTaps: 0, linkClicks: 0 },
-    };
-    // force active for the test
-    fake.status = "active";
-    return matchAutomation(fake, { text: testComment, isReplyToComment: false });
+    return matchAutomation({ ...form, status: "active" }, { text: testComment, isReplyToComment: false });
   }, [form, testComment]);
 
   async function save(nextStatus?: FormState["status"]) {
     setError(null);
     setNotice(null);
-    if (isDemo) {
-      setError("Sample mode is read-only. Connect Supabase to create and save real automations.");
+    if (readOnly) {
+      setError("Connect Supabase to create and save real automations.");
       return;
     }
     if (!form.name.trim()) {
@@ -194,8 +184,8 @@ export function AutomationEditor({
 
   async function doAction(action: "set_status" | "duplicate" | "delete", status?: Automation["status"]) {
     if (!automationId) return;
-    if (isDemo) {
-      setError("Sample mode is read-only. Connect Supabase to manage real automations.");
+    if (readOnly) {
+      setError("Connect Supabase to manage real automations.");
       return;
     }
     if (action === "delete" && !window.confirm("Delete this automation? This cannot be undone.")) return;
@@ -242,7 +232,7 @@ export function AutomationEditor({
                 {mode === "create" ? "New automation" : "Edit automation"}
               </p>
               <StatusBadge status={form.status} />
-              {isDemo ? <span className="badge bg-blue-50 text-blue-700 dark:bg-blue-950/30 dark:text-blue-300">Sample mode (read-only)</span> : null}
+              {readOnly ? <span className="badge bg-blue-50 text-blue-700 dark:bg-blue-950/30 dark:text-blue-300">Database unavailable (read-only)</span> : null}
             </div>
             <h1 className="mt-1 truncate font-display text-2xl font-semibold tracking-tight text-[var(--fg)]">
               {form.name || "Untitled automation"}

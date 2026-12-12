@@ -42,7 +42,7 @@ Meta Webhooks  ----------------------+
 - `src/lib/queue/*` — enqueue + batch processor with backoff.
 - `src/lib/crypto/*` — AES-256-GCM token encryption.
 - `src/lib/security/*` — SSRF guard for outbound HTTP actions.
-- `src/lib/data.ts` — server-side reads (Supabase when configured, demo data fallback for UI review).
+- `src/lib/data.ts` — server-side reads (Supabase only; missing configuration and read failures have explicit unavailable states).
 - `src/app/api/*` — route handlers.
 - `supabase/migrations/*` — schema and RLS.
 

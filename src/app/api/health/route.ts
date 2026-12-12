@@ -70,7 +70,7 @@ export async function GET() {
 
   const warnings: string[] = [];
   if (!checks.ownerAuthConfigured) warnings.push("Owner login is not configured.");
-  if (!checks.supabaseConfigured) warnings.push("Supabase is not configured. The app is running in sample-data mode.");
+  if (!checks.supabaseConfigured) warnings.push("Supabase is not configured.");
   if (!checks.metaConfigured) warnings.push("Meta app credentials are not fully configured.");
   if (!checks.tokenEncryptionConfigured) warnings.push("TOKEN_ENCRYPTION_KEY is not configured; tokens cannot be stored safely.");
   if (checks.forceTestMode) warnings.push("Force test mode is ON. No real Instagram messages will be sent.");

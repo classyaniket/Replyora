@@ -9,7 +9,6 @@ export const dynamic = "force-dynamic";
 export default async function AutomationDetailPage({ params }: { params: { id: string } }) {
   const res = await getAutomation(params.id);
   if (!res.item) {
-    // In demo mode, show not found for unknown IDs; in db mode same.
     notFound();
   }
 

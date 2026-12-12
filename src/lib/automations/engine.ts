@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { isSupabaseConfigured, env } from "@/lib/env";
+import { deliveryUrl } from "@/lib/analytics/links";
 import { logEvent } from "@/lib/analytics/log";
 import { enqueueSend } from "@/lib/queue/queue";
 import { matchAutomation, pickVariant, validateDriveOrHttpsUrl } from "@/lib/automations/matcher";
@@ -12,6 +13,7 @@ type NormalizedCommentEvent = {
   commentId: string;
   mediaId?: string | null;
   mediaProductType?: string | null;
+  isReply?: boolean;
   text: string;
   commenterId?: string | null;
   commenterUsername?: string | null;
@@ -108,6 +110,7 @@ export function normalizeWebhookPayload(payload: unknown): NormalizedEvent[] {
             commentId,
             mediaId: asStr(media.id) ?? asStr(value.media_id),
             mediaProductType: asStr(media.media_product_type),
+            isReply: Boolean(value.parent_id ?? value.parent_comment_id),
             text,
             commenterId: asStr(from.id),
             commenterUsername: asStr(from.username),
@@ -128,7 +131,7 @@ export function normalizeWebhookPayload(payload: unknown): NormalizedEvent[] {
             commentId,
             mediaId: asStr(value.media_id),
             text: asStr(value.text) ?? asStr(value.message) ?? "",
-            commenterId: asStr(value.from?.toString?.() ?? null),
+            commenterId: asStr(asObj(value.from).id) ?? asStr(value.from),
             commenterUsername: null,
             timestamp: asStr(entry.time),
             raw: c,
@@ -156,18 +159,6 @@ function messageIdempotencyKey(igUserId: string, mid: string): string {
   return `ig:message:${igUserId}:${mid}`;
 }
 
-async function hasProcessedEvent(idempotencyKey: string): Promise<boolean> {
-  if (!isSupabaseConfigured()) return false;
-  const db = getSupabaseAdmin();
-  if (!db) return false;
-  const { data } = await db
-    .from("processed_webhook_events")
-    .select("id")
-    .eq("idempotency_key", idempotencyKey)
-    .maybeSingle();
-  return Boolean(data?.id);
-}
-
 async function markProcessedEvent(params: {
   idempotencyKey: string;
   eventType: string;
@@ -187,7 +178,7 @@ async function markProcessedEvent(params: {
   if (error) {
     // Unique violation => already processed.
     if (error.code === "23505") return false;
-    console.error("[replyora] markProcessedEvent error", error.message);
+    throw new Error("Webhook receipt could not be persisted.");
   }
   return true;
 }
@@ -199,7 +190,7 @@ async function getActiveAutomationsForAccount(_igUserId: string): Promise<Automa
   const { data, error } = await db
     .from("automations")
     .select("*")
-    .eq("status", "active");
+    .eq("status", "active").order("created_at").order("id");
   if (error || !data) return [];
   // Map minimal fields we need; reuse the same shape as data.ts would produce.
   // For engine use we only need matching/flow fields.
@@ -327,7 +318,13 @@ export async function processWebhookPayload(payload: unknown): Promise<{ ok: tru
 
 async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handled" | "deduped" | "skipped"> {
   const key = commentIdempotencyKey(event.igUserId, event.commentId);
-  if (await hasProcessedEvent(key)) {
+  const claimed = await markProcessedEvent({
+    idempotencyKey: key,
+    eventType: "comment",
+    igUserId: event.igUserId,
+    payload: event.raw,
+  });
+  if (!claimed) {
     await logEvent({
       source: "system",
       eventType: "queue.duplicate_ignored",
@@ -339,12 +336,6 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
     });
     return "deduped";
   }
-  await markProcessedEvent({
-    idempotencyKey: key,
-    eventType: "comment",
-    igUserId: event.igUserId,
-    payload: event.raw,
-  });
 
   // Log the received comment (without storing unnecessary personal data).
   await logEvent({
@@ -370,12 +361,13 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
     return "skipped";
   }
 
+  if (event.commenterId === event.igUserId) return "skipped";
   const automations = await getActiveAutomationsForAccount(event.igUserId);
   if (automations.length === 0) return "handled";
 
   for (const automation of automations) {
     if (!automationMatchesScope(automation, event.mediaId)) continue;
-    const match = matchAutomation(automation, { text: event.text, isReplyToComment: false });
+    const match = matchAutomation(automation, { text: event.text, isReplyToComment: event.isReply });
     if (!match.matched) continue;
 
     await logEvent({
@@ -388,14 +380,14 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
       automationName: automation.name,
       contactLabel: event.commenterUsername ? `@${event.commenterUsername}` : event.commenterId ?? null,
       idempotencyKey: key,
-      meta: { commentId: event.commentId, matchedKeyword: match.matchedKeyword ?? null },
+      meta: { commentId: event.commentId, mediaId: event.mediaId, matchedKeyword: match.matchedKeyword ?? null },
     });
 
     // Enqueue the private reply (opening DM / first private reply).
     // Meta rule: one private reply per comment. We enforce via idempotency key.
     const privateReplyKey = `send:private_reply:${event.igUserId}:${event.commentId}:${automation.id}`;
     const openingText = pickVariant(automation.openingDmTextVariants, privateReplyKey) ?? automation.mainDmText ?? "Thanks for your comment!";
-    const mainText = renderMainDmText(automation);
+    const mainText = renderMainDmText({ ...automation, mainDmLinkUrl: await deliveryUrl(automation.mainDmLinkUrl, automation.id) });
 
     // Validate link if present.
     if (automation.mainDmLinkUrl) {
@@ -432,7 +424,7 @@ async function handleCommentEvent(event: NormalizedCommentEvent): Promise<"handl
         ? {
             label: automation.openingButtonLabel || "Get it",
             type: automation.openingButtonType,
-            url: automation.openingButtonUrl ?? null,
+            url: await deliveryUrl(automation.openingButtonUrl, automation.id) ?? null,
             // Payload used to correlate postback -> automation/main message.
             payload: `replyora:auto:${automation.id}:comment:${event.commentId}`,
           }
@@ -539,39 +531,40 @@ async function handleMessageEvent(event: NormalizedMessageEvent): Promise<"handl
 
   const mid = event.mid ?? `${event.senderId}:${event.timestamp ?? "no-ts"}:${event.quickReplyPayload ?? event.text ?? "msg"}`;
   const key = messageIdempotencyKey(event.igUserId, mid);
-  if (await hasProcessedEvent(key)) {
-    return "deduped";
-  }
-  await markProcessedEvent({
+  const claimed = await markProcessedEvent({
     idempotencyKey: key,
     eventType: "message",
     igUserId: event.igUserId,
     payload: event.raw,
   });
+  if (!claimed) {
+    await logEvent({ source: "system", eventType: "queue.duplicate_ignored", status: "skipped",
+      summary: "Duplicate messaging webhook ignored." });
+    return "deduped";
+  }
 
   // Postback / quick reply -> continue the flow (send main DM).
   if (event.quickReplyPayload) {
+    // Attribute a tap only to a button we actually sent to this account/commenter.
+    const match = /^replyora:auto:([a-f0-9-]{36}):comment:([0-9]+)$/i.exec(event.quickReplyPayload);
+    const db = getSupabaseAdmin();
+    let automationId: string | null = null;
+    if (db && match && event.senderId && event.recipientId === event.igUserId) {
+      const { data } = await db.from("send_queue").select("automation_id, payload")
+        .eq("idempotency_key", `send:private_reply:${event.igUserId}:${match[2]}:${match[1]}`)
+        .eq("kind", "opening_dm").eq("status", "sent").maybeSingle();
+      if (data?.payload?.button?.payload === event.quickReplyPayload && data.payload.button.type === "quick_reply" &&
+          (!data.payload.commenterId || data.payload.commenterId === event.senderId)) {
+        automationId = data.automation_id;
+      }
+    }
     await logEvent({
-      source: "instagram_webhook",
-      eventType: "dm.postback_received",
-      status: "ok",
-      summary: "Button tap / quick reply received.",
-      detail: `Payload: ${event.quickReplyPayload.slice(0, 120)}`,
-      contactLabel: event.senderId ? `IGSID ${event.senderId}` : null,
-      idempotencyKey: key,
+      source: "instagram_webhook", eventType: "dm.postback_received", status: "ok",
+      summary: "Button tap / quick reply received.", automationId, idempotencyKey: key,
     });
-
-    const payload = event.quickReplyPayload;
-    const m = payload.match(/^replyora:auto:([^:]+):comment:(.+)$/);
-    if (m) {
-      const automationId = m[1];
-      const commentId = m[2];
+    if (automationId && match) {
       await enqueueMainDmAfterPostback({
-        igUserId: event.igUserId,
-        senderId: event.senderId,
-        automationId,
-        commentId,
-        postbackKey: key,
+        igUserId: event.igUserId, senderId: event.senderId, automationId, commentId: match[2], postbackKey: key,
       });
     }
     return "handled";
@@ -671,7 +664,7 @@ async function enqueueMainDmAfterPostback(params: {
 
   const mainText = renderMainDmText({
     mainDmText: String((data as Record<string, unknown>).main_dm_text ?? ""),
-    mainDmLinkUrl: ((data as Record<string, unknown>).main_dm_link_url as string | null) ?? null,
+    mainDmLinkUrl: await deliveryUrl(data.main_dm_link_url, params.automationId),
   } as Automation);
 
   if (!mainText.trim()) {

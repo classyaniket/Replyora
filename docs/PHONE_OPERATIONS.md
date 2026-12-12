@@ -12,7 +12,7 @@ This guide assumes you manage Replyora from an Android phone (Chrome).
 ## 2) Supabase
 1. Open Supabase dashboard.
 2. Create/select project.
-3. SQL Editor -> paste and run `supabase/migrations/0001_init.sql`.
+3. SQL Editor -> run unapplied files in `supabase/migrations/` in numeric order before deploying.
 4. Project Settings -> API: copy URL + anon key + service role key into Vercel env vars.
 
 ## 3) Meta app

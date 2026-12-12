@@ -56,7 +56,7 @@ See [`.env.example`](./.env.example) for the full list (names and purpose only).
 ## Supabase setup
 
 1. Create a Supabase project (free tier).
-2. Run the SQL migration in [`supabase/migrations/0001_init.sql`](./supabase/migrations/0001_init.sql) in the Supabase SQL editor.
+2. Apply the SQL files in [`supabase/migrations`](./supabase/migrations) in numeric order before deploying. Existing installations should run only unapplied migrations. `0002` adds live reporting and imports historical resource redirect requests.
 3. Confirm RLS is enabled (the migration enables it).
 4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in your environment.
 
@@ -96,6 +96,7 @@ See [`docs/META_SETUP.md`](./docs/META_SETUP.md) for the step-by-step checklist 
 - `npm run start` — run production build
 - `npm run lint` — lint
 - `npm run typecheck` — TypeScript check
+- `npm test` — automated tests, including SQL migrations in isolated in-memory PostgreSQL
 
 ## License
 
